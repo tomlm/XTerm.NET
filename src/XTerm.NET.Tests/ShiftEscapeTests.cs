@@ -15,7 +15,61 @@ public class ShiftEscapeTests
     [Fact]
     public void Shift_belongs_to_the_host_by_default()
     {
-        Assert.False(Fresh().ShiftEscape);
+        var terminal = Fresh();
+        Assert.False(terminal.ShiftEscapeDefault);
+        Assert.False(terminal.ShiftEscape);
+    }
+
+    [Fact]
+    public void An_unknown_value_leaves_the_live_default_in_control()
+    {
+        var terminal = Fresh();
+        terminal.ShiftEscapeDefault = true;
+        Assert.True(terminal.ShiftEscape);
+        terminal.Write($"{Esc}[>7s");
+        Assert.True(terminal.ShiftEscape);
+        terminal.ShiftEscapeDefault = false;
+        Assert.False(terminal.ShiftEscape);
+    }
+
+    [Theory]
+    [InlineData("0", false)]
+    [InlineData("", false)]
+    [InlineData("1", true)]
+    public void The_application_overrides_the_live_default_until_RIS(string ps, bool capture)
+    {
+        var terminal = Fresh();
+        terminal.ShiftEscapeDefault = !capture;
+        terminal.Write($"{Esc}[>{ps}s");
+        Assert.Equal(capture, terminal.ShiftEscape);
+        Assert.Equal(!capture, terminal.ShiftEscapeDefault);
+
+        terminal.ShiftEscapeDefault = capture;
+        terminal.ShiftEscapeDefault = !capture;
+        Assert.Equal(capture, terminal.ShiftEscape);
+        terminal.Write($"{Esc}[!p");  // DECSTR leaves XTSHIFTESCAPE alone
+        Assert.Equal(capture, terminal.ShiftEscape);
+
+        terminal.Write($"{Esc}c");
+        Assert.Equal(!capture, terminal.ShiftEscapeDefault);
+        Assert.Equal(!capture, terminal.ShiftEscape);
+        terminal.ShiftEscapeDefault = capture;
+        Assert.Equal(capture, terminal.ShiftEscape);
+    }
+
+    [Theory]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    public void An_explicit_choice_matching_the_default_still_pins_it(string ps, bool capture)
+    {
+        var terminal = Fresh();
+        terminal.ShiftEscapeDefault = capture;
+        terminal.Write($"{Esc}[>{ps}s");
+        terminal.ShiftEscapeDefault = !capture;
+        Assert.Equal(capture, terminal.ShiftEscape);
+
+        terminal.Reset();
+        Assert.Equal(!capture, terminal.ShiftEscape);
     }
 
     [Fact]

@@ -495,6 +495,36 @@ public class InputHandlerTests
     }
 
     [Fact]
+    public void SgrOverline_OffPreservesBoldAndCurlyUnderline()
+    {
+        var terminal = CreateTerminal();
+        terminal.Write("\x1b[1;4:3;53mA\x1b[55mB");
+
+        var line = terminal.Buffer.Lines[0];
+        Assert.NotNull(line);
+        Assert.True(line[0].Attributes.IsOverline());
+        Assert.True(line[0].Attributes.IsBold());
+        Assert.Equal(UnderlineStyle.Curly, line[0].Attributes.GetUnderlineStyle());
+        Assert.False(line[1].Attributes.IsOverline());
+        Assert.True(line[1].Attributes.IsBold());
+        Assert.Equal(UnderlineStyle.Curly, line[1].Attributes.GetUnderlineStyle());
+    }
+
+    [Fact]
+    public void SgrOverline_ResetRestoresDefaults()
+    {
+        var terminal = CreateTerminal();
+        terminal.Write("A\x1b[53mB\x1b[0mC");
+
+        var line = terminal.Buffer.Lines[0];
+        Assert.NotNull(line);
+        Assert.False(line[0].Attributes.IsOverline());
+        Assert.True(line[1].Attributes.IsOverline());
+        Assert.False(line[2].Attributes.IsOverline());
+        Assert.Equal(AttributeData.Default, line[2].Attributes);
+    }
+
+    [Fact]
     public void HandleCsi_SgrForegroundColor_SetsForegroundColor()
     {
         // Arrange
@@ -2601,6 +2631,8 @@ public class InputHandlerTests
     [InlineData("\x1b[7m", "7")]            // inverse
     [InlineData("\x1b[8m", "8")]            // invisible
     [InlineData("\x1b[9m", "9")]            // strikethrough
+    [InlineData("\x1b[53m", "53")]          // overline
+    [InlineData("\x1b[4;53m\x1b[55m", "4")]
     [InlineData("\x1b[1;3;4;7m", "1;3;4;7")]
     [InlineData("\x1b[1m\x1b[22m", "0")]    // set then cleared reads as the reset
     public void Decrqss_Attributes_ReportsWhatIsOn(string sgr, string expected)

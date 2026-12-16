@@ -164,6 +164,13 @@ public class TerminalOptions : ICloneable
     public bool Wraparound { get; set; } = true;
 
     /// <summary>
+    /// Use per-codepoint widths for shells that count columns with wcwidth. Defaults to false.
+    /// Read at terminal creation. DECSET 2027 selects Unicode clustering for subsequent text,
+    /// and DECRST 2027 or a terminal reset restores the configured method.
+    /// </summary>
+    public bool LegacyGraphemeWidth { get; set; }
+
+    /// <summary>
     /// Whether to convert EOL characters.
     /// </summary>
     public bool ConvertEol { get; set; } = false;
@@ -566,6 +573,7 @@ public class TerminalOptions : ICloneable
         LetterSpacing = other.LetterSpacing;
         LineHeight = other.LineHeight;
         Wraparound = other.Wraparound;
+        LegacyGraphemeWidth = other.LegacyGraphemeWidth;
         ConvertEol = other.ConvertEol;
         TermName = other.TermName;
         FastScrollModifier = other.FastScrollModifier;

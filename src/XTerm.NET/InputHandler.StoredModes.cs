@@ -100,6 +100,8 @@ public partial class InputHandler
             _storedAnsiModes[key] = false;
         foreach (var key in _storedDecModes.Keys.ToList())
             _storedDecModes[key] = false;
+        SetGraphemeClustering(false, reset: true);
+        _xtermSavedModes.Remove((int)TerminalMode.GraphemeClustering);
         _terminal.LineFeedMode = false;
         _terminal.MoreFixMode = false;
         _terminal.KeyboardActionMode = false;

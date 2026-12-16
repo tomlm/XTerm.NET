@@ -1037,6 +1037,7 @@ public class TerminalBuffer
         // survived the resize and left the buffer reporting an out-of-bounds position.
         _x = Math.Clamp(_x, 0, Math.Max(0, newCols - 1));
         PendingWrap = false;
+        ParkedOnLastCell = false;
         // The mirror case. A cursor below the new bottom is NOT simply clamped into place -- its
         // overflow is pushed into scrollback, so the cursor stays on the LINE it was on. Clamping
         // alone moved the cursor onto earlier content: shrink a window with a prompt at row 22 down
@@ -1388,6 +1389,16 @@ public class TerminalBuffer
     /// </remarks>
     public bool PendingWrap { get; private set; }
 
+    // With DECAWM off, advancing onto the last column and printing IN it leave the
+    // same X. Only the latter makes the cell under the cursor the base for a mark.
+    internal bool ParkedOnLastCell { get; private set; }
+
+    internal void ParkOnLastCell(int column)
+    {
+        SetCursor(column, _y);
+        ParkedOnLastCell = true;
+    }
+
     /// <summary>
     /// Restores the pending-wrap flag, for DECRC. Nothing else may set it: it is otherwise a
     /// consequence of printing, and a caller inventing one would put the cursor in a state no
@@ -1415,6 +1426,7 @@ public class TerminalBuffer
         _x = Math.Clamp(x, 0, _cols - 1);
         _y = Math.Clamp(y, 0, _rows - 1);
         PendingWrap = false;
+        ParkedOnLastCell = false;
     }
 
     /// <summary>
@@ -1430,6 +1442,7 @@ public class TerminalBuffer
         // it away from the boundary, every backward move or edit right after a print acted one
         // column left of the cursor. The flag now states a fact instead of trusting its readers.
         PendingWrap = x > _scrollRight;
+        ParkedOnLastCell = false;
     }
 
     public string PrintViewport()

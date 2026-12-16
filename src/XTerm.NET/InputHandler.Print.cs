@@ -368,7 +368,9 @@ public partial class InputHandler
             // Guarded at the CALL, like the placeholder test above and for the same measured
             // reason: nothing below U+0300 can combine OR continue a sequence, so ASCII — most of
             // every frame — pays one inline compare here instead of two real calls answering no.
-            if (continuesCluster || (codePoint >= 0x0300 && MayContinueCluster(codePoint)))
+            if (continuesCluster || (codePoint >= 0x0300 && !_legacyGraphemeWidth
+                                     && (!_widthMethodChanged || CellWidth.Get(codePoint) == 0)
+                                     && MayContinueCluster(codePoint)))
             {
                 // Find the previous cell to combine with — unless the tracked neighbour already
                 // says no: Korean prose is syllable after non-joining syllable, and each one was
@@ -380,7 +382,7 @@ public partial class InputHandler
                     && TryAppendToPreviousCell(data, codePoint))
                 {
                     // A ZWJ promises another component after it; remember where, so it can be recognised.
-                    if (codePoint == ZeroWidthJoiner)
+                    if (codePoint == ZeroWidthJoiner && !_widthMethodChanged)
                         _zwjContinuation = (_buffer.Y + _buffer.YBase, _buffer.X);
 
                     return; // Successfully combined, don't create new cell
@@ -428,7 +430,20 @@ public partial class InputHandler
             _singleShift = null;
         }
 
-        var width = GetStringCellWidth(translatedData);
+        if (!ReferenceEquals(translatedData, data))
+            codePoint = translatedData.Length > 0 ? char.ConvertToUtf32(translatedData, 0) : 0;
+
+        // The parser sends one scalar at a time. REP sends the entire stored cell, whose
+        // trailing marks in legacy mode all have width zero. Measure only its translated base.
+        var width = _legacyGraphemeWidth ? CellWidth.Get(codePoint) : GetStringCellWidth(translatedData);
+        if (width <= 0 && _legacyGraphemeWidth)
+        {
+            // Before resolving a pending wrap, while the base is still on this line.
+            // A mark with no base must never create a stray width-0 spacer.
+            if (width == 0)
+                TryAppendToPreviousCell(translatedData, codePoint);
+            return;
+        }
 
         // WrapLimit is not free -- it asks whether the cursor is inside the margin columns -- and
         // the wide-character test made a second call to it for every printed character. Computed
@@ -488,12 +503,7 @@ public partial class InputHandler
             Content = translatedData,
             Width = width,
             Attributes = _curAttr,
-            // Reuse the codepoint decoded at the top unless translation actually produced a
-            // different string. With no charset mapping in play, TranslateChar hands back the very
-            // same cached instance it was given, so the common path never decodes twice.
-            CodePoint = ReferenceEquals(translatedData, data)
-                ? codePoint
-                : (translatedData.Length > 0 ? char.ConvertToUtf32(translatedData, 0) : 0)
+            CodePoint = codePoint
         };
 
         // Insert mode handling
@@ -563,7 +573,7 @@ public partial class InputHandler
 
         // A lone regional indicator may turn out to be the first half of a flag. Remember where it went and
         // where it left the cursor, so the next one can recognise itself as the second half.
-        if (cell.CodePoint is var cp && IsRegionalIndicator(cp))
+        if (IsRegionalIndicator(cell.CodePoint) && !_legacyGraphemeWidth)
             _regionalPending = (_buffer.Y + _buffer.YBase, _buffer.X, _buffer.X + width);
 
         // Guarded at the CALL, not only inside a helper: this runs per printed character, the
@@ -582,7 +592,7 @@ public partial class InputHandler
         // With wrapping off there is no phantom column to pend in: the cursor PARKS at the
         // limit, which is also what keeps its reported position on the screen.
         if (!_terminal.Options.Wraparound && _buffer.X + width > wrapLimit)
-            _buffer.SetCursor(wrapLimit, _buffer.Y);
+            _buffer.ParkOnLastCell(wrapLimit);
         else
             _buffer.SetCursorRaw(_buffer.X + width, _buffer.Y);
 
@@ -912,6 +922,13 @@ public partial class InputHandler
     /// </remarks>
     private void PrintUnsized(string text)
     {
+        if (_legacyGraphemeWidth)
+        {
+            foreach (var rune in text.EnumerateRunes())
+                Print(CodePointText.Get(rune.Value));
+            return;
+        }
+
         var enumerator = System.Globalization.StringInfo.GetTextElementEnumerator(text);
         while (enumerator.MoveNext())
             Print((string)enumerator.Current);
