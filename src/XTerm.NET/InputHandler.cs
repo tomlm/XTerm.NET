@@ -113,10 +113,18 @@ public partial class InputHandler
     // the cursor in between leaves two unrelated indicators standing alone, which is what they are.
     private (int Row, int Cell, int Cursor)? _regionalPending;
 
+    private readonly bool _legacyGraphemeWidthDefault;
+    private bool _legacyGraphemeWidth;
+    // Until the next base is printed, even a Unicode variation selector must leave
+    // the preceding cell at the width it had under the old method.
+    private bool _widthMethodChanged;
+
     public InputHandler(Terminal terminal)
     {
         _terminal = terminal;
         _buffer = terminal.Buffer;
+        _legacyGraphemeWidthDefault = terminal.Options.LegacyGraphemeWidth;
+        _legacyGraphemeWidth = _legacyGraphemeWidthDefault;
         _curAttr = AttributeData.Default;
         _buffer.EraseAttributesProvider = GetEraseAttributes;
 
@@ -393,38 +401,41 @@ public partial class InputHandler
         if (line == null)
             return false;
 
-        // Find the previous cell position
-        int prevX = _buffer.X - 1;
+        var keepWidth = _legacyGraphemeWidth || _widthMethodChanged;
+        var prevX = _buffer.X - 1;
+        var left = 0;
+        if (keepWidth)
+        {
+            if (_buffer.ParkedOnLastCell)
+                prevX = _buffer.X;
 
-        // If we're at the start of a line, we might need to look at the previous line
+            // A pending wrap at the right margin still belongs to the pane. An
+            // explicit move just beyond it belongs to the columns on its right.
+            if (!_buffer.MarginsAreFullWidth)
+            {
+                if (CursorInMarginColumns())
+                    left = _buffer.ScrollLeft;
+                else if (_buffer.X > _buffer.ScrollRight)
+                    left = _buffer.ScrollRight + 1;
+
+                if (prevX < left)
+                    return false;
+            }
+        }
+
         if (prevX < 0)
         {
-            // Check if the previous line exists and is wrapped
-            if (_buffer.Y > 0 || _buffer.YBase > 0)
-            {
-                var prevLineIndex = _buffer.Y + _buffer.YBase - 1;
-                if (prevLineIndex >= 0)
-                {
-                    var prevLine = _buffer.Lines[prevLineIndex];
-                    if (prevLine != null && prevLine.IsWrapped)
-                    {
-                        line = prevLine;
-                        prevX = _terminal.Cols - 1;
-                    }
-                    else
-                    {
-                        return false; // Can't combine at start of unwrapped line
-                    }
-                }
-                else
-                {
-                    return false; // No previous line
-                }
-            }
-            else
-            {
-                return false; // At the very beginning of the buffer
-            }
+            var row = _buffer.Y + _buffer.YBase;
+            if (row <= 0 || _buffer.Lines[row - 1] is not { } previous)
+                return false;
+
+            // IsWrapped marks the continuation row. Leave the original Unicode
+            // lookup unchanged outside legacy input and method transitions.
+            if (!(keepWidth ? line : previous).IsWrapped)
+                return false;
+
+            line = previous;
+            prevX = _terminal.Cols - 1;
         }
 
         // Get the previous cell
@@ -441,7 +452,7 @@ public partial class InputHandler
         var prevCell = line[prevX];
 
         // Skip placeholder cells (width 0) for wide characters - find the actual character cell
-        while (prevX > 0 && prevCell.Width == 0)
+        while (prevX > left && prevCell.Width == 0)
         {
             prevX--;
             prevCell = line[prevX];
@@ -471,7 +482,8 @@ public partial class InputHandler
         // ordinary combining marks — most of what ever joins — skip both class tests in one
         // compare, which the profiler charged this method 3.6 points of the unicode corpus for.
         var conjunctConsonantJoined = false;
-        if (((uint)(codePoint - 0x0900) <= 0xD7FB - 0x0900 || codePoint >= 0x10A00 && codePoint <= 0x11FFF)
+        if (!_legacyGraphemeWidth
+            && ((uint)(codePoint - 0x0900) <= 0xD7FB - 0x0900 || codePoint >= 0x10A00 && codePoint <= 0x11FFF)
             && codePoint != ZeroWidthJoiner)
         {
             var hangulClass = HangulClassOf(codePoint);
@@ -506,6 +518,21 @@ public partial class InputHandler
         // 65 despite the documented 64.
         if (prevCell.Content.Length + data.Length > MaxClusterChars)
             return false;
+
+        if (keepWidth)
+        {
+            // Even after switching to Unicode, eligible marks cannot resize the old
+            // base. Keep the boundary until a new base prints, independently of REP.
+            prevCell.Content += data;
+            line.SetCell(prevX, ref prevCell);
+
+            // As in PrintSizedBlock, OSC 66 payloads are never REP characters.
+            if (line.HasSizedRuns && line.TryGetSizedRunAt(prevX, out _))
+                CancelRepeat();
+            else
+                _lastPrinted = (_buffer.Y + _buffer.YBase, _buffer.X, prevCell.CodePoint, prevCell.ClusterId, codePoint);
+            return true;
+        }
 
         var newContent = prevCell.Content + data;
 
@@ -1967,6 +1994,10 @@ public partial class InputHandler
 
                 case TerminalMode.AppKeypad:
                     _terminal.ApplicationKeypad = true;
+                    break;
+
+                case TerminalMode.GraphemeClustering:
+                    SetGraphemeClustering(true);
                     break;
 
                 case TerminalMode.SynchronizedOutput:

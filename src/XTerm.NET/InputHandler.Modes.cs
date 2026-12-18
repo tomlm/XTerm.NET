@@ -60,10 +60,9 @@ public partial class InputHandler
         }
         else if (isPrivate)
         {
-            if (mode == (int)TerminalMode.GraphemeClustering)
+            if (mode == (int)TerminalMode.GraphemeClustering && !_legacyGraphemeWidthDefault)
             {
-                // Clustering is unconditional: DECSET and DECRST cannot change it, so DECRPM's
-                // "permanently set" value is the only truthful capability report.
+                // Only terminals created with legacy widths can turn clustering off.
                 state = 3;
             }
             else
@@ -195,6 +194,9 @@ public partial class InputHandler
             case (int)TerminalMode.BracketedPasteMode:
                 set = _terminal.BracketedPasteMode;
                 return true;
+            case (int)TerminalMode.GraphemeClustering:
+                set = !_legacyGraphemeWidth;
+                return true;
             case (int)TerminalMode.SynchronizedOutput:
                 set = _terminal.SynchronizedOutput;
                 return true;
@@ -297,6 +299,23 @@ public partial class InputHandler
         _terminal.KittyKeyboardState.Pop(Math.Max(1, parameters.GetParam(0, 1)));
     }
 
+    private void SetGraphemeClustering(bool enabled, bool reset = false)
+    {
+        if (!_legacyGraphemeWidthDefault)
+            return;
+
+        var legacy = !enabled;
+        if (legacy != _legacyGraphemeWidth)
+            _widthMethodChanged = true;
+        else if (!reset)
+            return;
+
+        _legacyGraphemeWidth = legacy;
+        _zwjContinuation = null;
+        _regionalPending = null;
+        CancelRepeat();
+    }
+
     private void SetCSIModeParameters(Params parameters, bool isPrivate)
     {
         for (int i = 0; i < parameters.Length; i++)
@@ -395,6 +414,10 @@ public partial class InputHandler
 
                 case TerminalMode.AppKeypad:
                     _terminal.ApplicationKeypad = false;
+                    break;
+
+                case TerminalMode.GraphemeClustering:
+                    SetGraphemeClustering(false);
                     break;
 
                 case TerminalMode.SynchronizedOutput:

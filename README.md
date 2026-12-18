@@ -489,11 +489,23 @@ printing over either half blanks the other, an erase that cuts through a pair wi
 whole character, and a wide character with no room at the right margin wraps rather than being
 crammed in.
 
-**A cluster is one cell.** A ZWJ emoji sequence (`👨‍👩‍👧‍👦`), a regional-indicator flag
+**By default, a cluster is one cell.** A ZWJ emoji sequence (`👨‍👩‍👧‍👦`), a regional-indicator flag
 (`🇯🇵`), a base plus combining marks (`é`), a skin-tone modifier (`👍🏽`) and a Hangul jamo
 sequence each occupy a single cell holding every codepoint, so selection, search and
 `TranslateToString` treat them as the unit a user sees. Mode 2027 is supported for clients that want
-to state the same thing explicitly.
+to state the same thing explicitly. A default terminal reports mode 2027 as permanently set (3).
+
+**Legacy shells.** Set `TerminalOptions.LegacyGraphemeWidth = true` before creating the terminal
+for a shell that sums individual codepoint widths. The terminal snapshots this option. In ordinary
+text, each positive-width codepoint gets its own cell. For example, `👩‍💻` takes four columns
+instead of two. Flags and skin-tone sequences can also split across cells or lines. Zero-width
+marks attach to the preceding base without changing its width, including variation selectors.
+Marks without a base or beyond the cell's text limit are ignored. The tables may differ from a
+particular shell's Unicode version. Explicitly sized text (OSC 66) keeps its own layout rules.
+
+In a legacy session, `CSI ? 2027 h` selects Unicode clustering for future text and mode queries
+report set (1). `CSI ? 2027 l`, soft reset and full reset restore the configured method and
+report reset (2). Switching methods leaves existing cell widths alone.
 
 **Widths follow python `wcwidth`**, which is what `ucs-detect` measures terminals against. The tables
 are vendored — generated from `wcwidth` itself by `scripts/generate-width-tables.py` — and a parity

@@ -129,8 +129,8 @@ public enum TerminalMode
     PasteNotification = 5522,
 
     /// <summary>
-    /// Terminal Unicode Core grapheme clustering mode. Clustering is permanently enabled, so
-    /// DECSET and DECRST do not change it and DECRQM reports it as permanently set.
+    /// Terminal Unicode Core grapheme clustering. Permanently set unless the terminal
+    /// was created with legacy per-codepoint widths, in which case DECSET enables it.
     /// </summary>
     GraphemeClustering = 2027,
     

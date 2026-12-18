@@ -1355,8 +1355,9 @@ public partial class Terminal : IDisposable
         TitleSetHex = false;
         TitleQueryHex = false;
 
-        // Shift goes back to the host: a program that claimed it is gone.
-        ShiftEscape = false;
+        // RIS ends the application's choice, leaving the live host policy intact.
+        lock (_shiftEscapeLock)
+            _shiftEscapeOverride = null;
 
         // Reset parser
         _parser.Reset();
@@ -2024,18 +2025,32 @@ public partial class Terminal : IDisposable
     /// </summary>
     public MouseTrackingMode MouseTrackingMode => _mouseTracker.TrackingMode;
 
+    // The UI can change the default while the parser sets or clears the override.
+    private readonly Lock _shiftEscapeLock = new();
+    private bool _shiftEscapeDefault;
+    private bool? _shiftEscapeOverride;
+
     /// <summary>
-    /// True when the application has asked, with XTSHIFTESCAPE (CSI &gt; 1 s), for Shift+mouse to
-    /// be reported to it rather than taken by the host for selection. A host that offers Shift
-    /// as its override of mouse tracking should consult this before claiming the gesture.
+    /// Host policy for Shift+mouse until the application sends XTSHIFTESCAPE.
+    /// Defaults to false (host selection). Changes take effect immediately unless
+    /// an application override is active, and survive a full reset.
     /// </summary>
-    /// <remarks>
-    /// Programs that use Shift as a drawing or editing modifier -- constrain a shape, extend a
-    /// selection of their own -- otherwise never see it, because every terminal that follows
-    /// xterm turns Shift+drag into a text selection. CSI &gt; 0 s (or CSI &gt; s) and RIS hand
-    /// Shift back to the host.
-    /// </remarks>
-    public bool ShiftEscape { get; internal set; }
+    public bool ShiftEscapeDefault
+    {
+        get { lock (_shiftEscapeLock) return _shiftEscapeDefault; }
+        set { lock (_shiftEscapeLock) _shiftEscapeDefault = value; }
+    }
+
+    /// <summary>
+    /// True when Shift+mouse should be reported to the application during mouse tracking.
+    /// CSI &gt; 1 s selects reporting and CSI &gt; 0 s (or CSI &gt; s) selects host selection.
+    /// RIS clears either override and restores <see cref="ShiftEscapeDefault"/>.
+    /// </summary>
+    public bool ShiftEscape
+    {
+        get { lock (_shiftEscapeLock) return _shiftEscapeOverride ?? _shiftEscapeDefault; }
+        internal set { lock (_shiftEscapeLock) _shiftEscapeOverride = value; }
+    }
 
     /// <summary>
     /// Gets the current mouse encoding format.
