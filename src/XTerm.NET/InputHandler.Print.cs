@@ -433,8 +433,7 @@ public partial class InputHandler
         if (!ReferenceEquals(translatedData, data))
             codePoint = translatedData.Length > 0 ? char.ConvertToUtf32(translatedData, 0) : 0;
 
-        // The parser sends one scalar at a time. REP sends the entire stored cell, whose
-        // trailing marks in legacy mode all have width zero. Measure only its translated base.
+        // In legacy mode both the parser and REP deliver one scalar at a time.
         var width = _legacyGraphemeWidth ? CellWidth.Get(codePoint) : GetStringCellWidth(translatedData);
         if (width <= 0 && _legacyGraphemeWidth)
         {
@@ -913,7 +912,8 @@ public partial class InputHandler
     private const string UsAsciiId = "B";
 
     /// <summary>
-    /// Prints the payload of an OSC 66 whose metadata could not be parsed, as ordinary text.
+    /// Prints ordinary text one scalar at a time in legacy mode or one text element
+    /// at a time in Unicode mode. Used for legacy REP and the OSC 66 fallback.
     /// </summary>
     /// <remarks>
     /// The text is what the user was meant to read. Dropping it because a value was out of range

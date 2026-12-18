@@ -1556,8 +1556,16 @@ public partial class InputHandler
         // Through Print rather than straight into the buffer: the repeated character wraps, scrolls
         // and takes the current attributes exactly as it did the first time, and Print keeps the
         // record above current so each repeat is itself the preceding character for the next.
+        // A mark after DECRST 2027 can make a Unicode cluster repeatable again.
+        // In legacy mode each of its spacing codepoints needs its own cell.
+        var replayScalars = _legacyGraphemeWidth && last.ClusterId != ClusterTable.None;
         for (var i = 0; i < count; i++)
-            Print(text);
+        {
+            if (replayScalars)
+                PrintUnsized(text);
+            else
+                Print(text);
+        }
     }
 
     /// <summary>

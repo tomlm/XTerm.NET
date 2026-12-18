@@ -284,6 +284,39 @@ public class LegacyGraphemeWidthTests
         Assert.Equal(2, terminal.Buffer.X);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void REP_replays_a_conjunct_using_the_active_width_method(bool restoreLegacy)
+    {
+        const string conjunct = "\u0915\u094d\u0937";
+        var terminal = Legacy();
+        terminal.Write(Unicode + conjunct);
+        if (restoreLegacy)
+            terminal.Write(Restore);
+        terminal.Write("\u0301");
+        terminal.Write("\u001b[b");
+
+        var line = terminal.Buffer.Lines[0]!;
+        Assert.Equal(conjunct + "\u0301", line[0].Content);
+        Assert.Equal(2, line[0].Width);
+        Assert.Equal(0, line[1].Width);
+        Assert.Equal(4, terminal.Buffer.X);
+        if (restoreLegacy)
+        {
+            Assert.Equal("\u0915\u094d", line[2].Content);
+            Assert.Equal(1, line[2].Width);
+            Assert.Equal("\u0937\u0301", line[3].Content);
+            Assert.Equal(1, line[3].Width);
+        }
+        else
+        {
+            Assert.Equal(conjunct + "\u0301", line[2].Content);
+            Assert.Equal(2, line[2].Width);
+            Assert.Equal(0, line[3].Width);
+        }
+    }
+
     [Fact]
     public void A_mark_does_not_turn_an_OSC_66_block_into_a_repeatable_character()
     {
