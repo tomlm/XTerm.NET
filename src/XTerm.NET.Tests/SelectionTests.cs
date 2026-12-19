@@ -8,7 +8,7 @@ public class SelectionTests
     [Fact]
     public void SelectionText_RemainsAnchored_WhenViewportScrolls()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
 
         for (int i = 0; i < 20; i++)
         {
@@ -30,7 +30,7 @@ public class SelectionTests
     [Fact]
     public void IsCellSelected_TracksBufferSelectionAcrossViewportScroll()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
 
         for (int i = 0; i < 20; i++)
         {
@@ -54,7 +54,7 @@ public class SelectionTests
     [Fact]
     public void SelectAll_IncludesScrollback_NotJustViewport()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 20 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 20 });
 
         for (int i = 0; i < 8; i++)
         {
@@ -72,7 +72,7 @@ public class SelectionTests
     [Fact]
     public void SelectionText_ClampsNegativeColumns()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 10, Scrollback = 20 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 10, Scrollback = 20 });
         terminal.Write("alpha");
 
         terminal.Selection.StartSelection(-3, 0);
@@ -85,7 +85,7 @@ public class SelectionTests
     [Fact]
     public void SelectionText_ClampsColumnsPastRightEdge()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 10, Scrollback = 20 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 10, Scrollback = 20 });
         terminal.Write("alpha");
 
         terminal.Selection.StartSelection(0, 0);
@@ -98,7 +98,7 @@ public class SelectionTests
     [Fact]
     public void SelectionText_ReturnsEmpty_WhenTerminalHasNoColumns()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 0, Scrollback = 20 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 0, Scrollback = 20 });
 
         terminal.Selection.StartSelection(0, 0);
         terminal.Selection.UpdateSelection(0, 0);
@@ -106,10 +106,11 @@ public class SelectionTests
 
         Assert.Equal(string.Empty, terminal.Selection.GetSelectionText());
     }
-    
+
+    [Fact]
     public void SelectionText_UsesLineFeedLineEndings()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 20 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 20 });
         terminal.Write("alpha\r\nbeta\r\ngamma");
 
         terminal.Selection.StartSelection(0, 0);
@@ -128,7 +129,7 @@ public class SelectionTests
     [Fact]
     public void Selection_IsCleared_WhenTrimRemovesSelectedLines()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 2 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 3, Cols = 80, Scrollback = 2 });
 
         for (int i = 0; i < 5; i++)
         {
@@ -158,7 +159,7 @@ public class SelectionTests
     [Fact]
     public void TryGetSelection_ReportsNothing_WhenNothingIsSelected()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80 });
 
         Assert.False(terminal.Selection.TryGetSelection(out var range));
         Assert.Equal(default, range);
@@ -174,7 +175,7 @@ public class SelectionTests
     [Fact]
     public void TryGetSelection_OrdersTheEnds_HoweverTheDragWent()
     {
-        var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
         for (int i = 0; i < 10; i++)
             terminal.WriteLine($"Line{i:00}");
 
@@ -202,7 +203,7 @@ public class SelectionTests
     {
         // Absolute rows are what makes a range outlive the viewport it was taken in -- the same
         // property IsCellSelected has always had, now visible to a caller.
-        var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
+        using var terminal = new Terminal(new TerminalOptions { Rows = 5, Cols = 80, Scrollback = 100 });
         for (int i = 0; i < 20; i++)
             terminal.WriteLine($"Line{i:00}");
 

@@ -39,11 +39,11 @@ public class DiagnosticOutputTests
     [Fact]
     public void SequencePayloadsAndInput_NeverReachTraceListeners()
     {
-        var listener = new CapturingListener();
+        using var listener = new CapturingListener();
         Trace.Listeners.Add(listener);
         try
         {
-            var terminal = new Terminal(new TerminalOptions { Cols = 80, Rows = 24 });
+            using var terminal = new Terminal(new TerminalOptions { Cols = 80, Rows = 24 });
             var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Sentinel));
 
             // OSC with no number at all: the text before ';' is the whole payload.

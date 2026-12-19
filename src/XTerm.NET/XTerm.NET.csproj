@@ -38,7 +38,7 @@
   <ItemGroup>
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Patina.NET" Version="3.0.1" PrivateAssets="all" />
+    <PackageReference Include="Patina.NET" Version="4.0.0" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
