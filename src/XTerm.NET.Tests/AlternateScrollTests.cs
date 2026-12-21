@@ -100,4 +100,37 @@ public class AlternateScrollTests
         terminal.Write($"{Esc}[?1007r");
         Assert.True(terminal.AlternateScroll);
     }
+
+    /// <summary>
+    /// RIS ends the application's choice, and that includes a copy of it XTSAVE put aside: restoring
+    /// it afterwards would hand the next program the last one's override.
+    /// </summary>
+    [Fact]
+    public void XTRESTORE_after_RIS_does_not_bring_back_the_old_override()
+    {
+        var terminal = Fresh();
+        terminal.Write($"{Esc}[?1007l");
+        terminal.Write($"{Esc}[?1007s");
+        terminal.Write($"{Esc}c");
+        Assert.True(terminal.AlternateScroll);
+
+        terminal.Write($"{Esc}[?1007r");
+        Assert.True(terminal.AlternateScroll);
+
+        terminal.AlternateScrollDefault = false;
+        Assert.False(terminal.AlternateScroll);   // still following the host, not pinned
+    }
+
+    [Fact]
+    public void XTRESTORE_after_DECSTR_still_restores_the_saved_state()
+    {
+        var terminal = Fresh();
+        terminal.Write($"{Esc}[?1007l");
+        terminal.Write($"{Esc}[?1007s");
+        terminal.Write($"{Esc}[?1007h");
+        terminal.Write($"{Esc}[!p");
+
+        terminal.Write($"{Esc}[?1007r");
+        Assert.False(terminal.AlternateScroll);
+    }
 }

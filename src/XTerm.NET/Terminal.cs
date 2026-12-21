@@ -1360,6 +1360,7 @@ public partial class Terminal : IDisposable
             _shiftEscapeOverride = null;
         lock (_alternateScrollLock)
             _alternateScrollOverride = null;
+        _inputHandler.ForgetSavedAlternateScroll();
 
         // Reset parser
         _parser.Reset();

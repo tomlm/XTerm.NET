@@ -93,6 +93,15 @@ public partial class InputHandler
         return true;
     }
 
+    /// <summary>
+    /// Forgets an XTSAVE'd alternate-scroll state, for RIS only. RIS ends the application's
+    /// override of <see cref="Terminal.AlternateScroll"/>; a saved copy left behind would let a
+    /// later XTRESTORE bring that override back. DECSTR leaves the mode, and so its saved copy,
+    /// alone.
+    /// </summary>
+    internal void ForgetSavedAlternateScroll()
+        => _xtermSavedModes.Remove((int)TerminalMode.AlternateScroll);
+
     /// <summary>Puts every stored toggle back to its default, for RIS.</summary>
     internal void ResetStoredModes()
     {
