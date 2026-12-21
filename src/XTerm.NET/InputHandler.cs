@@ -2056,6 +2056,10 @@ public partial class InputHandler
                     _terminal.GetMouseTracker().FocusEvents = true;
                     break;
 
+                case TerminalMode.AlternateScroll:
+                    _terminal.AlternateScroll = true;
+                    break;
+
                 case TerminalMode.MouseReportClick:
                     _terminal.GetMouseTracker().TrackingMode = MouseTrackingMode.X10;
                     break;

@@ -65,6 +65,7 @@ public class RequestModeTests
         (int)TerminalMode.MouseReportSgr,
         (int)TerminalMode.MouseReportUrxvt,
         (int)TerminalMode.SendFocusEvents,
+        (int)TerminalMode.AlternateScroll,
         (int)TerminalMode.AltBuffer,
         (int)TerminalMode.AltBufferCursor,
         (int)TerminalMode.AltBufferFull,

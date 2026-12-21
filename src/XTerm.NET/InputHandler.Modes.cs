@@ -173,6 +173,9 @@ public partial class InputHandler
             case (int)TerminalMode.SendFocusEvents:
                 set = _terminal.SendFocusEvents;
                 return true;
+            case (int)TerminalMode.AlternateScroll:
+                set = _terminal.AlternateScroll;
+                return true;
             case (int)TerminalMode.AltBuffer:
             case (int)TerminalMode.AltBufferCursor:
             case (int)TerminalMode.AltBufferFull:
@@ -463,6 +466,10 @@ public partial class InputHandler
                 case TerminalMode.SendFocusEvents:
                     _terminal.SendFocusEvents = false;
                     _terminal.GetMouseTracker().FocusEvents = false;
+                    break;
+
+                case TerminalMode.AlternateScroll:
+                    _terminal.AlternateScroll = false;
                     break;
 
                 case TerminalMode.MouseReportClick:

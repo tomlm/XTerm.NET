@@ -1358,6 +1358,9 @@ public partial class Terminal : IDisposable
         // RIS ends the application's choice, leaving the live host policy intact.
         lock (_shiftEscapeLock)
             _shiftEscapeOverride = null;
+        lock (_alternateScrollLock)
+            _alternateScrollOverride = null;
+        _inputHandler.ForgetSavedAlternateScroll();
 
         // Reset parser
         _parser.Reset();
@@ -2050,6 +2053,35 @@ public partial class Terminal : IDisposable
     {
         get { lock (_shiftEscapeLock) return _shiftEscapeOverride ?? _shiftEscapeDefault; }
         internal set { lock (_shiftEscapeLock) _shiftEscapeOverride = value; }
+    }
+
+    // The same split as Shift escape: the UI owns the default, the parser owns the override.
+    private readonly Lock _alternateScrollLock = new();
+    private bool _alternateScrollDefault = true;
+    private bool? _alternateScrollOverride;
+
+    /// <summary>
+    /// Host policy for alternate scroll (DECSET 1007) until the application sets or resets the
+    /// mode. Defaults to true, as in Ghostty; xterm's default is false.
+    /// Changes take effect immediately unless an application override is active, and survive a
+    /// full reset.
+    /// </summary>
+    public bool AlternateScrollDefault
+    {
+        get { lock (_alternateScrollLock) return _alternateScrollDefault; }
+        set { lock (_alternateScrollLock) _alternateScrollDefault = value; }
+    }
+
+    /// <summary>
+    /// True when the host should turn mouse wheel notches into cursor up and down keys while the
+    /// alternate screen is active and the application has not turned on mouse tracking.
+    /// CSI ? 1007 h and CSI ? 1007 l override <see cref="AlternateScrollDefault"/>; RIS clears
+    /// the override.
+    /// </summary>
+    public bool AlternateScroll
+    {
+        get { lock (_alternateScrollLock) return _alternateScrollOverride ?? _alternateScrollDefault; }
+        internal set { lock (_alternateScrollLock) _alternateScrollOverride = value; }
     }
 
     /// <summary>

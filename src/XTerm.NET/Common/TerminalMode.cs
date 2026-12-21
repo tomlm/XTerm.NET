@@ -193,7 +193,20 @@ public enum TerminalMode
     /// SGR Extended Mouse Mode.
     /// </summary>
     MouseReportSgr = 1006,
-    
+
+    /// <summary>
+    /// Alternate scroll: on the alternate screen, the mouse wheel sends cursor up and down keys.
+    /// </summary>
+    /// <remarks>
+    /// <para>A pager or full-screen program that never turned on mouse tracking still scrolls with
+    /// the wheel, because the host turns each notch into arrow keys rather than scrolling a
+    /// scrollback the alternate screen does not have. The host does the translating;
+    /// <see cref="Terminal.AlternateScroll"/> is what it reads.</para>
+    /// <para>Terminals disagree on the default: xterm ships it off, Ghostty ships it on.
+    /// <see cref="Terminal.AlternateScrollDefault"/> is that choice.</para>
+    /// </remarks>
+    AlternateScroll = 1007,
+
     /// <summary>
     /// URXVT Extended Mouse Mode.
     /// </summary>
