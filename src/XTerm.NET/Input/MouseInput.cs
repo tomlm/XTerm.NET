@@ -11,6 +11,12 @@ public enum MouseButton
     Right = 2,
     WheelUp = 64,
     WheelDown = 65,
+
+    /// <summary>Horizontal wheel, left: X11 button 6, reported as 66.</summary>
+    WheelLeft = 66,
+
+    /// <summary>Horizontal wheel, right: X11 button 7, reported as 67.</summary>
+    WheelRight = 67,
 }
 
 /// <summary>
@@ -24,6 +30,8 @@ public enum MouseEventType
     Drag,
     WheelUp,
     WheelDown,
+    WheelLeft,
+    WheelRight,
 }
 
 /// <summary>

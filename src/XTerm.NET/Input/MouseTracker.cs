@@ -85,8 +85,9 @@ public class MouseTracker
         return TrackingMode switch
         {
             MouseTrackingMode.X10 => eventType == MouseEventType.Down,
-            MouseTrackingMode.VT200 => eventType == MouseEventType.Down || eventType == MouseEventType.Up || 
-                                        eventType == MouseEventType.WheelUp || eventType == MouseEventType.WheelDown,
+            MouseTrackingMode.VT200 => eventType is MouseEventType.Down or MouseEventType.Up
+                                        or MouseEventType.WheelUp or MouseEventType.WheelDown
+                                        or MouseEventType.WheelLeft or MouseEventType.WheelRight,
             MouseTrackingMode.ButtonEvent => eventType != MouseEventType.Move,
             MouseTrackingMode.AnyEvent => true,
             _ => false
@@ -182,14 +183,11 @@ public class MouseTracker
     {
         int cb = 32; // Base value for X10/VT200
 
-        // Button encoding
-        if (button == MouseButton.WheelUp)
+        // Button encoding. The four wheel buttons' enum values are their codes: 64/65 vertical,
+        // 66/67 horizontal (X11 buttons 4-7).
+        if (IsWheel(button))
         {
-            cb += 64;
-        }
-        else if (button == MouseButton.WheelDown)
-        {
-            cb += 65;
+            cb += (int)button;
         }
         else if (eventType == MouseEventType.Move || eventType == MouseEventType.Drag)
         {
@@ -237,13 +235,9 @@ public class MouseTracker
         int cb = 0; // No base offset for SGR
 
         // Button encoding
-        if (button == MouseButton.WheelUp)
+        if (IsWheel(button))
         {
-            cb = 64;
-        }
-        else if (button == MouseButton.WheelDown)
-        {
-            cb = 65;
+            cb = (int)button;
         }
         else if (eventType == MouseEventType.Move || eventType == MouseEventType.Drag)
         {
@@ -282,6 +276,10 @@ public class MouseTracker
 
         return cb;
     }
+
+    private static bool IsWheel(MouseButton button)
+        => button is MouseButton.WheelUp or MouseButton.WheelDown
+                  or MouseButton.WheelLeft or MouseButton.WheelRight;
 
     private string EncodeUTF8Coord(int value)
     {
