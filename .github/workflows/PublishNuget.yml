@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write  # trusted publishing: OIDC token exchanged for a NuGet API key
-      contents: read
+      contents: write  # the GitHub release and its tag
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -103,3 +103,30 @@ jobs:
           api-key: '${{ steps.nuget-login.outputs.NUGET_API_KEY }}'
           working-directory: 'packages'
           fail-if-exists: false
+
+      # A GitHub release for what was just published: tagged v<version> at the commit that was built, with
+      # notes GitHub writes from the pull requests merged since the last release. A release's notes start
+      # at the release before it, not at its rcs, so they list everything the rcs previewed.
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.versioning.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="v$VERSION"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          ARGS=(--target "$GITHUB_SHA" --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          else
+            PREVIOUS=$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+            if [ -n "$PREVIOUS" ]; then
+              ARGS+=(--notes-start-tag "$PREVIOUS")
+            fi
+          fi
+          gh release create "$TAG" "${ARGS[@]}"
+          echo "Released $TAG"
