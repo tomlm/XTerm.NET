@@ -1225,6 +1225,42 @@ public partial class InputHandler
         return Math.Clamp(col, 0, Math.Max(0, _terminal.Cols - 1));
     }
 
+    /// <summary>
+    /// The most rows, or columns, that output may ask for.
+    /// </summary>
+    /// <remarks>
+    /// Every cell of the grid is allocated up front, so an unlimited size lets a few bytes from a
+    /// remote host exhaust the process. This is well above any page length a VT defines (144 lines)
+    /// and any real window. It does not apply to <see cref="Terminal.Resize"/>: the host is trusted
+    /// to know its own size.
+    /// </remarks>
+    private const int MaxRequestedDimension = 1000;
+
+    /// <summary>
+    /// DECSLPP (CSI Ps t, Ps >= 24) and DECSNLS (CSI Ps * |): set the number of rows, if the host
+    /// allows it.
+    /// </summary>
+    private void SetPageLength(int rows)
+    {
+        if (_terminal.Options.WindowOptions.SetWinLines)
+            ResizeFromOutput(_terminal.Cols, rows);
+    }
+
+    /// <summary>
+    /// Resizes on behalf of the output stream. An unreasonable size is ignored rather than clamped,
+    /// as DECSCPP does with a width it does not define.
+    /// </summary>
+    private void ResizeFromOutput(int cols, int rows)
+    {
+        // Only a dimension that changes is checked, so a host already wider than the limit does not
+        // lose the ability to set its row count.
+        if ((cols > MaxRequestedDimension && cols != _terminal.Cols) ||
+            (rows > MaxRequestedDimension && rows != _terminal.Rows))
+            return;
+
+        _terminal.Resize(cols, rows);
+    }
+
     private void WindowManipulation(Params parameters)
     {
         // CSI Ps ; Ps ; Ps t - Window manipulation (XTWINOPS)
@@ -1235,7 +1271,7 @@ public partial class InputHandler
         // length to that many lines, kept inside the same final byte since the VT340.
         if (operation >= 24)
         {
-            _terminal.Resize(_terminal.Cols, operation);
+            SetPageLength(operation);
             return;
         }
 
@@ -1305,7 +1341,7 @@ public partial class InputHandler
                     var cols = parameters.GetParam(2, 0);
                     if (rows > 0 && cols > 0)
                     {
-                        _terminal.Resize(cols, rows);
+                        ResizeFromOutput(cols, rows);
                     }
                 }
                 break;

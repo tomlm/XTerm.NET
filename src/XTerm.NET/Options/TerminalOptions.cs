@@ -670,6 +670,14 @@ public class WindowOptions : ICloneable
     public bool SetWinPosition { get; set; } = false;
     public bool SetWinSizePixels { get; set; } = false;
     public bool SetWinSizeChars { get; set; } = false;
+
+    /// <summary>
+    /// Whether output may change the number of rows with DECSLPP (CSI Ps t, Ps >= 24) or DECSNLS
+    /// (CSI Ps * |). On by default, unlike the other window options, because these always worked;
+    /// turn it off where the window alone decides the size of the grid.
+    /// </summary>
+    public bool SetWinLines { get; set; } = true;
+
     public bool RaiseWin { get; set; } = false;
     public bool LowerWin { get; set; } = false;
     public bool RefreshWin { get; set; } = false;
@@ -702,6 +710,7 @@ public class WindowOptions : ICloneable
         SetWinPosition = other.SetWinPosition;
         SetWinSizePixels = other.SetWinSizePixels;
         SetWinSizeChars = other.SetWinSizeChars;
+        SetWinLines = other.SetWinLines;
         RaiseWin = other.RaiseWin;
         LowerWin = other.LowerWin;
         RefreshWin = other.RefreshWin;

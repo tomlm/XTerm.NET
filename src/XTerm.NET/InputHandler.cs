@@ -837,7 +837,7 @@ public partial class InputHandler
             case CsiCommand.SetLinesPerScreen:
                 var screenLines = parameters.GetParam(0, 0);
                 if (screenLines >= 1)
-                    _terminal.Resize(_terminal.Cols, screenLines);
+                    SetPageLength(screenLines);
                 break;
 
             case CsiCommand.SelectConformanceLevel:

@@ -410,6 +410,7 @@ public class WindowOptionsTests
         Assert.False(options.SetWinPosition);
         Assert.False(options.SetWinSizePixels);
         Assert.False(options.SetWinSizeChars);
+        Assert.True(options.SetWinLines);
         Assert.False(options.RaiseWin);
         Assert.False(options.LowerWin);
         Assert.False(options.RefreshWin);
@@ -427,6 +428,7 @@ public class WindowOptionsTests
         {
             GetWinPosition = true,
             SetWinPosition = true,
+            SetWinLines = false,
             MaximizeWin = true
         };
 
@@ -436,6 +438,7 @@ public class WindowOptionsTests
         // Assert
         Assert.Equal(options.GetWinPosition, clone.GetWinPosition);
         Assert.Equal(options.SetWinPosition, clone.SetWinPosition);
+        Assert.False(clone.SetWinLines);
         Assert.Equal(options.MaximizeWin, clone.MaximizeWin);
 
         // Verify independence
