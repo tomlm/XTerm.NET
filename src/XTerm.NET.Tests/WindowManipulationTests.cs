@@ -469,6 +469,60 @@ public class WindowManipulationTests
         Assert.Equal(initialRows, terminal.Rows);
     }
 
+    // Sizes stay small enough that a regression fails the assertion instead of exhausting memory.
+    [Theory]
+    [InlineData("\u001b[1001t")]
+    [InlineData("\u001b[1001*|")]
+    [InlineData("\u001b[8;1001;80t")]
+    [InlineData("\u001b[8;24;1001t")]
+    public void Output_CannotResizeBeyondTheLimit(string sequence)
+    {
+        var terminal = CreateTerminal(new WindowOptions { SetWinSizeChars = true });
+
+        terminal.Write(sequence);
+
+        Assert.Equal(80, terminal.Cols);
+        Assert.Equal(24, terminal.Rows);
+    }
+
+    [Theory]
+    [InlineData("\u001b[1000t")]
+    [InlineData("\u001b[1000*|")]
+    [InlineData("\u001b[8;1000;80t")]
+    public void Output_CanResizeUpToTheLimit(string sequence)
+    {
+        var terminal = CreateTerminal(new WindowOptions { SetWinSizeChars = true });
+
+        terminal.Write(sequence);
+
+        Assert.Equal(80, terminal.Cols);
+        Assert.Equal(1000, terminal.Rows);
+    }
+
+    [Fact]
+    public void Output_CanSetRowsWhenTheHostIsAlreadyWiderThanTheLimit()
+    {
+        var terminal = CreateTerminal();
+        terminal.Resize(1200, 24);
+
+        terminal.Write("\u001b[48t");
+
+        Assert.Equal(1200, terminal.Cols);
+        Assert.Equal(48, terminal.Rows);
+    }
+
+    [Theory]
+    [InlineData("\u001b[48t")]
+    [InlineData("\u001b[48*|")]
+    public void SetWinLines_Off_IgnoresPageLength(string sequence)
+    {
+        var terminal = CreateTerminal(new WindowOptions { SetWinLines = false });
+
+        terminal.Write(sequence);
+
+        Assert.Equal(24, terminal.Rows);
+    }
+
     [Fact]
     public void WindowManipulation_MultipleOperations_AllFireCorrectly()
     {
