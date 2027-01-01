@@ -997,6 +997,7 @@ public partial class Terminal : IDisposable
         finally { _parsing = false; }
 
         FlushStatusLineChange();
+        _inputHandler.AfterWrite();
     }
 
     /// <summary>
@@ -1018,6 +1019,7 @@ public partial class Terminal : IDisposable
         finally { _parsing = false; }
 
         FlushStatusLineChange();
+        _inputHandler.AfterWrite();
     }
 
     /// <summary>
@@ -1201,6 +1203,7 @@ public partial class Terminal : IDisposable
         // count never reaches it -- but a status line narrower than the display would clip its own
         // text after a widen, and wider would hold text nothing can show.
         _statusBuffer?.Resize(cols, 1);
+        _inputHandler.AfterResize();
 
         Resized?.Invoke(this, new TerminalEvents.ResizeEventArgs(cols, rows));
 
@@ -1377,6 +1380,7 @@ public partial class Terminal : IDisposable
         // A reset mid-5522-write abandons the transfer: a terminator arriving after RIS must not
         // commit pre-reset data to the host clipboard.
         _inputHandler.ResetKittyClipboard();
+        _inputHandler.ResetRelativePlacements();
         OriginMode = false;
         LeftRightMarginMode = false;
         CursorVisible = true;

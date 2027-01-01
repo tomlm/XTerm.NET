@@ -14,6 +14,12 @@ public class CircularList<T> where T : class
 
     public int Length => _length;
 
+    /// <summary>
+    /// Where the oldest item sits in the backing array. It advances by one for every item dropped
+    /// off the front, so comparing two readings says how many went -- short of a whole lap.
+    /// </summary>
+    internal int Head => _startIndex;
+
     public CircularList(int maxLength)
     {
         MaxLength = maxLength;
