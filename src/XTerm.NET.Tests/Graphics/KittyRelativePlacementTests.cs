@@ -1343,6 +1343,106 @@ public class KittyRelativePlacementTests
         Assert.Equal((5, 4), Shown(terminal, 1));
     }
 
+    // ---- packed scrollback ----------------------------------------------------------------------
+
+    private static int UnpackedHistoryRows(Terminal terminal)
+        => Enumerable.Range(0, terminal.Buffer.YBase).Count(row => !terminal.Buffer.Lines[row]!.IsPacked);
+
+    private static void AssertPacked(Terminal terminal, IEnumerable<int> lines)
+    {
+        foreach (var line in lines)
+            Assert.True(terminal.Buffer.Lines[line]!.IsPacked, $"line {line} is not packed");
+    }
+
+    /// <summary>
+    /// Packing compacts a history row's cells and leaves its pictures and the line object alone, so a
+    /// parent and child there are found, followed and deleted as anywhere else -- and adding or
+    /// removing their runs does not unpack the rows.
+    /// </summary>
+    [Fact]
+    public void A_family_on_packed_scrollback_rows_resolves_moves_and_deletes_and_the_rows_stay_packed()
+    {
+        var terminal = Fresh();
+        Transmit(terminal, 1);
+        Transmit(terminal, 2);
+        PutRoot(terminal, 5, 2);
+        terminal.Write(Apc("a=p,i=2,p=3,P=1,Q=1,H=4,V=3,q=2"));     // rows 5-6
+        terminal.Write(At(0, 11) + new string('\n', 20));             // all of it into the history
+        terminal.CompactScrollback();
+        var parentLines = RunsOf(terminal, 1).Select(r => r.Line).ToList();
+        var childLines = RunsOf(terminal, 2, 3).Select(r => r.Line).ToList();
+        Assert.Equal(2, parentLines.Count);
+        Assert.True(parentLines.Max() < terminal.Buffer.YBase);
+        AssertPacked(terminal, parentLines.Concat(childLines));
+        var replies = Replies(terminal);
+
+        // Resolved: a new child of the packed parent, drawn on the packed rows.
+        terminal.Write(Apc("a=p,i=2,p=4,P=1,Q=1,H=10,q=1"));
+        Assert.Empty(replies);
+        var second = RunsOf(terminal, 2, 4);
+        Assert.Equal(parentLines, second.Select(r => r.Line).ToList());
+        Assert.All(second, r => Assert.Equal(15, r.Run.Column));
+        AssertPacked(terminal, parentLines.Concat(childLines));
+
+        // Moved: the parent put again on the screen takes both children off the packed rows.
+        PutRoot(terminal, 3, 1);
+        Assert.Equal((7, 4), Shown(terminal, 2, 3));
+        Assert.Equal((13, 1), Shown(terminal, 2, 4));
+        Assert.DoesNotContain(RunsOf(terminal, 2), r => r.Line < terminal.Buffer.YBase);
+        AssertPacked(terminal, parentLines.Concat(childLines));
+
+        // Back into the history, packed again, and deleted from there.
+        terminal.Write(At(0, 11) + new string('\n', 20));
+        terminal.CompactScrollback();
+        AssertPacked(terminal, RunsOf(terminal, 1).Concat(RunsOf(terminal, 2)).Select(r => r.Line));
+        terminal.Write(Apc("a=d,d=i,i=1,q=2"));
+
+        Assert.Empty(RunsOf(terminal, 1));
+        Assert.Empty(RunsOf(terminal, 2));
+        Assert.Equal(0, RelativeCount(terminal));
+        Assert.Equal(0, UnpackedHistoryRows(terminal));
+    }
+
+    /// <summary>
+    /// The work a write does for relative placements neither unpacks idle rows nor moves the idle
+    /// trigger: a write after a pause still packs the history, once its placements have settled, and
+    /// syncs inside the gap leave packed rows packed.
+    /// </summary>
+    [Fact]
+    public void Relative_placement_work_neither_unpacks_idle_rows_nor_resets_the_idle_trigger()
+    {
+        var terminal = Fresh();
+        long now = 1_000;
+        terminal.IdleClock = () => now;
+        Transmit(terminal, 1);
+        Transmit(terminal, 2);
+        PutRoot(terminal, 5, 9);
+        terminal.Write(Apc("a=p,i=2,P=1,Q=1,V=2,q=2"));                // row 12 clipped below
+
+        // After a pause: the write brings the child's missing row (a sync) and scrolls the family
+        // into the history, which is packed once all of that is in.
+        now += 50;
+        var syncs = Syncs(terminal);
+        terminal.Write(At(0, 11) + new string('\n', 15));
+        Assert.True(Syncs(terminal) > syncs);
+        Assert.Equal(2, RunsOf(terminal, 2).Count);
+        Assert.Equal(0, UnpackedHistoryRows(terminal));
+
+        // Inside the gap: a new child on the packed rows, and a scroll. Packed rows stay packed.
+        syncs = Syncs(terminal);
+        terminal.Write(Apc("a=p,i=2,p=9,P=1,Q=1,H=8,q=2"));
+        terminal.Write(new string('\n', 3));
+        Assert.True(Syncs(terminal) > syncs);
+        AssertPacked(terminal, RunsOf(terminal, 1).Concat(RunsOf(terminal, 2)).Select(r => r.Line));
+        Assert.True(UnpackedHistoryRows(terminal) > 0, "a write inside the idle gap packed rows");
+
+        // And the trigger still fires on the next write after a pause.
+        now += 50;
+        terminal.Write("x");
+        Assert.Equal(0, UnpackedHistoryRows(terminal));
+        Assert.Equal(2, RelativeCount(terminal));
+    }
+
     // ---- what does not cost a sync --------------------------------------------------------------
 
     /// <summary>
