@@ -407,8 +407,8 @@ terminal.WindowRestored += (sender, e) => Console.WriteLine("Restore");
 
 ### Custom Sequence Handlers
 
-A host can take over how a control character, CSI sequence or ESC sequence is handled, the
-way xterm.js's `parser.registerCsiHandler` works. The newest handler for a sequence runs
+A host can take over how a control character, CSI sequence, ESC sequence or OSC sequence is
+handled, the way xterm.js's `parser.registerCsiHandler` works. The newest handler for a sequence runs
 first. It returns `true` to consume the sequence, or `false` to pass it on, in the end to the
 built-in handling. Dispose the returned object to unregister.
 
@@ -423,6 +423,10 @@ using var sgr = terminal.RegisterCsiHandler("m", p => p.Length == 1 && p.GetPara
 
 // ESC handlers are keyed by intermediates plus the final byte: "c", "7", "(0".
 using var ris = terminal.RegisterEscHandler("c", () => true);                // ignore full reset
+
+// OSC handlers are keyed by the command number and get the text after its first ';'.
+// OscReceived is still raised for a consumed sequence, with Recognized true.
+using var title = terminal.RegisterOscHandler(2, text => { window.Title = "App: " + text; return true; });
 ```
 
 A handler replaces what a sequence does, not how it is parsed: ESC still opens a sequence and

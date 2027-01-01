@@ -766,8 +766,9 @@ public partial class Terminal : IDisposable
     /// Fired for every OSC sequence, including ones this terminal does not implement.
     /// </summary>
     /// <remarks>
-    /// Observation only, raised after any built-in handling. See
-    /// <see cref="TerminalEvents.OscReceivedEventArgs"/>.
+    /// Observation only, raised after any built-in handling. Also raised for a sequence a handler
+    /// registered with <see cref="RegisterOscHandler"/> consumed, after that handler and with
+    /// <c>Recognized</c> true. See <see cref="TerminalEvents.OscReceivedEventArgs"/>.
     /// </remarks>
     public event EventHandler<TerminalEvents.OscReceivedEventArgs>? OscReceived;
 
@@ -1054,6 +1055,37 @@ public partial class Terminal : IDisposable
     /// </summary>
     public IDisposable RegisterEscHandler(string identifier, Func<bool> handler)
         => _parser.RegisterEscHandler(identifier, handler);
+
+    /// <summary>
+    /// Registers a handler that runs ahead of the terminal's own for an OSC sequence.
+    /// </summary>
+    /// <param name="code">The sequence's command number: <c>2</c> for the window title, <c>5522</c> for
+    /// the Kitty clipboard. An OSC whose command is not a plain number reaches no handler.</param>
+    /// <param name="handler">
+    /// Receives everything after the first <c>;</c>, or an empty string when there is none -- the
+    /// same text as <see cref="TerminalEvents.OscReceivedEventArgs.Data"/> -- and returns true to
+    /// consume the sequence, or false to pass it to older handlers and finally to the terminal.
+    /// </param>
+    /// <returns>Dispose to unregister.</returns>
+    /// <remarks>
+    /// The most recently registered handler runs first. <see cref="OscReceived"/> is still raised for
+    /// a consumed sequence, after the handler and with <c>Recognized</c> true: it reports what
+    /// arrived, whoever acted on it. A handler that answers the program writes its reply to the pty
+    /// itself, as a host does with <see cref="DataReceived"/>. The handler cannot see whether the
+    /// request ended with BEL or ST, but <see cref="OscReceived"/> follows at once and says so in
+    /// <see cref="TerminalEvents.OscReceivedEventArgs.EndedWithBel"/>.
+    /// </remarks>
+    /// <example>
+    /// A host that keeps programs from changing its window title:
+    /// <code>terminal.RegisterOscHandler(2, _ => true);</code>
+    /// </example>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="code"/> is negative.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is null.</exception>
+    public IDisposable RegisterOscHandler(int code, Func<string, bool> handler)
+        => _parser.RegisterOscHandler(code, handler);
+
+    /// <summary>The handlers <see cref="RegisterOscHandler"/> added, for the input handler to run.</summary>
+    internal Dictionary<int, Func<string, bool>[]>? OscHandlers => _parser.OscHandlers;
 
     /// <summary>
     /// Prints text at the cursor as though it had arrived as printable characters, with the current
