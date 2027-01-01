@@ -379,6 +379,21 @@ terminal.ShellStateChanged += (sender, e) =>
 `LastCommandExitCode` holds the last reported exit code; `ShellIntegrationState` and
 `ShellIntegrationMarkReceived` give the raw marks.
 
+**Visibility** (Ghostty's `CSI ? 998 n` and mode 2033). Tell the terminal when nobody can see it, so
+an application can stop animating or polling while it is hidden. `Visible` defaults to true, so a
+host that never sets it is reported as visible:
+
+```csharp
+// Window minimised, tab in the background, pane out of view -- and back again.
+terminal.Visible = false;
+terminal.Visible = true;
+```
+
+An application asks with `CSI ? 998 n` and gets `CSI ? 999 ; 1 n` (potentially visible) or
+`CSI ? 999 ; 2 n` (not visible) on `DataReceived`. Once it sets mode 2033 it is also sent one of
+those straight away and on every change; assigning the value `Visible` already has sends nothing.
+RIS turns the mode off and leaves `Visible` as the host set it.
+
 **Window manipulation events** (used by some terminal applications):
 
 ```csharp

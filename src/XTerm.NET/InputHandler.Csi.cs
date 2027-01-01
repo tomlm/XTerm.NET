@@ -999,6 +999,11 @@ public partial class InputHandler
                     // CSI ? 8 3 n -- not configured for multiple sessions.
                     _terminal.RaiseDataReceived("\u001b[?83n");
                     break;
+
+                case 998: // Visibility
+                    // CSI ? 999 ; 1 n or CSI ? 999 ; 2 n, answered whether or not mode 2033 is set.
+                    _terminal.SendVisibilityReport();
+                    break;
             }
         }
         else
