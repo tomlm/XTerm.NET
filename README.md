@@ -36,7 +36,8 @@ line falls out of the scrollback — and a resize does nothing to it at all. See
   program repainting small regions over and over costs one strip of pixels per line, however many
   Sixels it sends
 - **Kitty Graphics** — Decodes the Kitty protocol (`ESC _ G …`), including chunked transmission, PNG,
-  transmit-once/place-many by image id, animation, and U+10EEEE Unicode placeholders, so `icat`,
+  transmit-once/place-many by image id, animation, relative placements, and U+10EEEE Unicode
+  placeholders, so `icat`,
   `chafa -f kitty`, `timg -pk`, `yazi` and `image.nvim` work the same way
 - **Kitty Text Sizing** — Decodes the text sizing protocol (`OSC 66`), so a client can state how many
   cells a string takes and ask for it larger or smaller than the base size
@@ -780,6 +781,20 @@ placeholders**, where the image id travels in the cell's foreground colour (24-b
 `38;5`) and an optional placement id in its underline colour. That is how `yazi`,
 `ranger` and `image.nvim` draw. The combining marks that state an explicit tile row and column are
 decoded, so a client may write tiles in any order rather than as a rectangle in reading order.
+
+**Relative placements** are supported: a put (`a=p` or `a=T`) may name a parent placement with `P`
+(image id) and `Q` (placement id; without it, the image's oldest placement), and sit `H` columns and
+`V` rows from the parent's top-left cell, negative values included. The child follows the parent
+when the parent is put again somewhere else, scrolls with it, and moves only when it does — a scroll
+region, inserted or deleted lines, or reverse index that moves one and not the other puts the child
+back at its offset. It is deleted with the parent — by any delete command, in that same command, or
+when an erase, a reset or the end of the scrollback takes the parent's picture — along with its own
+children. A parent may be a virtual placement
+(`U=1`), in which case the child follows the top-left of its placeholder cells. Chains of up to eight
+links are allowed; a missing parent is answered `ENOPARENT`, a loop `ECYCLE`, a longer chain
+`ETOODEEP`, and a relative virtual placement `EINVAL`. The cursor never moves for a relative
+placement, whatever `C` says. A child is drawn as ordinary runs on the lines it covers, clipped where
+it falls outside the buffer, so a renderer needs nothing new to show one.
 
 **Animation** is supported: frame transmission (`a=f`), animation control (`a=a`) and frame
 composition (`a=c`). Frames may carry only the rectangle that changed, composed onto a previous

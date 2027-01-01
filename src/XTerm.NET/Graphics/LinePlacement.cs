@@ -121,6 +121,17 @@ public readonly struct LinePlacement
     /// </remarks>
     public readonly int Serial;
 
+    /// <summary>
+    /// Which row of its placement this run is, counting from the placement's top row as zero.
+    /// </summary>
+    /// <remarks>
+    /// What lets a placement's top-left be found from any one of its runs: the line the run is on,
+    /// less this. A Kitty relative placement is positioned from its parent's top-left, and the
+    /// parent's top rows may already have left the scrollback, or have been clipped off the top of
+    /// the buffer, so the topmost run that is left is not necessarily row zero.
+    /// </remarks>
+    public readonly int TileRow;
+
     private static int _nextSerial;
 
     /// <summary>Takes the next serial, for one placement however many rows it covers.</summary>
@@ -142,8 +153,10 @@ public readonly struct LinePlacement
         int serial = 0,
         float pxPerCellX = 0,
         float pxPerCellY = 0,
-        uint clientImageId = 0)
+        uint clientImageId = 0,
+        int tileRow = 0)
     {
+        TileRow = tileRow;
         ClientImageId = clientImageId;
         PxPerCellX = pxPerCellX;
         PxPerCellY = pxPerCellY;
@@ -202,6 +215,7 @@ public readonly struct LinePlacement
             ImageId, column, cols,
             srcX, SrcY,
             System.Math.Min(width, System.Math.Max(0, SrcX + SrcWidth - srcX)), SrcHeight,
-            Kind, PlacementId, OffsetX, OffsetY, ZIndex, Serial, PxPerCellX, PxPerCellY, ClientImageId);
+            Kind, PlacementId, OffsetX, OffsetY, ZIndex, Serial, PxPerCellX, PxPerCellY, ClientImageId,
+            TileRow);
     }
 }

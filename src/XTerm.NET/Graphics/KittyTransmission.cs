@@ -18,7 +18,22 @@ internal enum KittyError
     NotFound,
 
     /// <summary>The image is larger than the terminal will hold.</summary>
-    TooLarge
+    TooLarge,
+
+    /// <summary>A relative placement named a parent placement that does not exist.</summary>
+    NoParent,
+
+    /// <summary>A relative placement would make its own chain of parents loop.</summary>
+    Cycle,
+
+    /// <summary>A relative placement would make a chain of parents longer than the limit.</summary>
+    TooDeep,
+
+    /// <summary>More relative placements than the terminal will track.</summary>
+    TooMany,
+
+    /// <summary>A virtual placement (<c>U=1</c>) named a parent, which the protocol forbids.</summary>
+    VirtualRelative
 }
 
 /// <summary>

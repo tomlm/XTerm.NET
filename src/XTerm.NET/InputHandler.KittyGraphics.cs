@@ -171,7 +171,7 @@ public partial class InputHandler
             _placeholderOrigin = (row, col, imageId, placementId, image, Graphics.LinePlacement.NextSerial());
 
         var start = _placeholderOrigin!.Value;
-        if (!WritePlaceholderCell(row, col, start.Image, start.Serial, start.PlacementId,
+        if (!WritePlaceholderCell(row, col, start.Image, start.ImageId, start.Serial, start.PlacementId,
                                   col - start.Col, row - start.Row))
             return false;
 
@@ -190,9 +190,11 @@ public partial class InputHandler
     /// as deleting is concerned. A renderer that wants one blit per strip can merge adjacent runs of
     /// the same image whose source rectangles are contiguous.</para>
     /// </remarks>
+    /// <param name="clientImageId">The full id the cell names, which is what a relative placement
+    /// names this cell's virtual placement by.</param>
     /// <returns>False when the tile falls outside the picture.</returns>
-    private bool WritePlaceholderCell(int row, int col, Graphics.TerminalImage image, int serial,
-                                      int placementId, int tileCol, int tileRow)
+    private bool WritePlaceholderCell(int row, int col, Graphics.TerminalImage image, uint clientImageId,
+                                      int serial, int placementId, int tileCol, int tileRow)
     {
         if (tileCol < 0 || tileRow < 0 || tileCol >= image.Cols || tileRow >= image.Rows)
             return false;
@@ -221,8 +223,13 @@ public partial class InputHandler
                 srcX: srcX, srcY: srcY, srcWidth: srcWidth, srcHeight: srcHeight,
                 kind: Graphics.PlacementKind.Placeholder,
                 placementId: placementId,
-                serial: serial),
+                serial: serial,
+                clientImageId: clientImageId),
             image);
+
+        // A virtual parent is wherever its cells are, so the write this cell is in ends with a sync.
+        if (_relativeWatch)
+            _relativePlaceholdersWritten = true;
         return true;
     }
 
@@ -269,6 +276,7 @@ public partial class InputHandler
             return false;
 
         var image = origin.Image;
+        var clientImageId = origin.ImageId;
 
         // Read the tile back off the run rather than recomputing it from the position. The marks
         // arrive one at a time and each is meant to survive the next: row then column means the
@@ -294,6 +302,7 @@ public partial class InputHandler
                 if (_kittyImages.TryGet(extendedId, out var extended))
                 {
                     image = extended;
+                    clientImageId = extendedId;
                     _placeholderOrigin = (origin.Row, origin.Col, extendedId, origin.PlacementId, extended,
                                           origin.Serial);
                 }
@@ -307,7 +316,8 @@ public partial class InputHandler
         if (tileCol >= image.Cols || tileRow >= image.Rows)
             return true;
 
-        WritePlaceholderCell(target.Row, target.Col, image, origin.Serial, origin.PlacementId, tileCol, tileRow);
+        WritePlaceholderCell(target.Row, target.Col, image, clientImageId, origin.Serial, origin.PlacementId,
+                             tileCol, tileRow);
         return true;
     }
 
@@ -360,7 +370,7 @@ public partial class InputHandler
             return false;
 
         var serial = Graphics.LinePlacement.NextSerial();
-        if (!WritePlaceholderCell(target.Row, target.Col, image, serial, pending.PlacementId,
+        if (!WritePlaceholderCell(target.Row, target.Col, image, imageId, serial, pending.PlacementId,
                                   pending.TileCol, pending.TileRow))
             return false;
 
@@ -381,6 +391,17 @@ public partial class InputHandler
     /// chunked transmission looks like.
     /// </remarks>
     private void HandleKittyGraphics(ReadOnlySpan<char> body)
+    {
+        HandleKittyGraphicsCommand(body);
+
+        // In the same command that deleted, moved or replaced a parent, its children -- and
+        // theirs -- are removed or moved on the lines, so nothing orphaned is ever drawn. A chunk
+        // that leaves a transmission open has only carried data, and changed nothing on any line.
+        if ((_relative.Count != 0 || _relativeWatch) && _kittyTransmission is null)
+            SyncRelativePlacements(redrawAll: false);
+    }
+
+    private void HandleKittyGraphicsCommand(ReadOnlySpan<char> body)
     {
         var separator = body.IndexOf(';');
         var controlText = separator < 0 ? body : body[..separator];
@@ -415,9 +436,14 @@ public partial class InputHandler
 
             var pending = _kittyTransmission;
             _kittyTransmission = null;
+            BeforeKittyCommand();
             CompleteKittyTransmission(pending);
             return;
         }
+
+        // A first chunk only opens a transmission, and changes nothing a check could find.
+        if (!command.MoreChunks)
+            BeforeKittyCommand();
 
         switch (command.Action)
         {
@@ -534,15 +560,23 @@ public partial class InputHandler
         // pixels left on screen were fragments of the old picture wherever the new placements did
         // not cover them.
         if (command.ImageId != 0)
+        {
             _terminal.DropPlacements(p => IsKittyPlacementOf(p, id));
+
+            // The image's virtual placements and relative ones go too, drawn or not. Whatever hung
+            // from any of them goes with them when the command ends.
+            ForgetRelativePlacementsOf(id, 0);
+            _relative.ForgetVirtual(id, 0);
+        }
 
         _kittyImages.Store(id, image, KittyRegistryBudget, command.ImageNumber,
                            _terminal.ShowsImage);
 
-        if (command.Action == Graphics.KittyAction.TransmitAndDisplay)
-            PlaceKittyImage(image, command, id);
+        var placed = command.Action == Graphics.KittyAction.TransmitAndDisplay
+            ? PlaceKittyImage(image, command, id)
+            : Graphics.KittyError.None;
 
-        ReplyToKitty(command, Graphics.KittyError.None, id);
+        ReplyToKitty(command, placed, id);
     }
 
     /// <summary>
@@ -780,14 +814,21 @@ public partial class InputHandler
 
     private void PlaceStoredKittyImage(Graphics.KittyCommand command)
     {
+        // Refused before the image is looked up, so a client is told what is wrong with the command
+        // rather than that its image is missing.
+        if (command.UnicodePlaceholder && command.IsRelative)
+        {
+            ReplyToKitty(command, Graphics.KittyError.VirtualRelative);
+            return;
+        }
+
         if (!TryResolveKittyImage(command, out var id, out var image))
         {
             ReplyToKitty(command, Graphics.KittyError.NotFound);
             return;
         }
 
-        PlaceKittyImage(image, command, id);
-        ReplyToKitty(command, Graphics.KittyError.None, id);
+        ReplyToKitty(command, PlaceKittyImage(image, command, id), id);
     }
 
     /// <summary>
@@ -819,16 +860,26 @@ public partial class InputHandler
     /// Turns a Kitty display command into a placement and writes it into the buffer.
     /// </summary>
     /// <param name="clientId">The id the client knows the image by, resolved from i= or I=.</param>
-    private void PlaceKittyImage(Graphics.TerminalImage image, Graphics.KittyCommand command, uint clientId)
+    /// <returns>What to tell the client: only a relative placement can fail here.</returns>
+    private Graphics.KittyError PlaceKittyImage(Graphics.TerminalImage image, Graphics.KittyCommand command,
+                                                uint clientId)
     {
-        // A placeholder placement is shown by cells the client writes as text, not here.
+        // A placeholder placement is shown by cells the client writes as text, not here. It is
+        // remembered all the same, because it exists, and a relative placement may name it as its
+        // parent before any of its cells have been written.
         if (command.UnicodePlaceholder)
-            return;
+        {
+            if (command.IsRelative)
+                return Graphics.KittyError.VirtualRelative;
+
+            _relative.DeclareVirtual(clientId, command.PlacementId);
+            return Graphics.KittyError.None;
+        }
 
         var cropWidth = command.CropWidth > 0 ? command.CropWidth : image.PixelWidth - command.CropX;
         var cropHeight = command.CropHeight > 0 ? command.CropHeight : image.PixelHeight - command.CropY;
         if (cropWidth <= 0 || cropHeight <= 0)
-            return;
+            return Graphics.KittyError.None;
 
         // c and r name a box to fill, which is a stretch. Without them the picture keeps its own
         // size and the edge tiles are clipped, which is a different calculation entirely.
@@ -847,6 +898,10 @@ public partial class InputHandler
             stretched ? Graphics.ImageScaling.Stretched : Graphics.ImageScaling.Natural,
             command.ZIndex, command.OffsetX, command.OffsetY);
 
+        // Positioned from its parent, not the cursor, and the cursor stays put.
+        if (command.IsRelative)
+            return PlaceRelativeKittyImage(placement, command, clientId);
+
         // An image id and placement id together name ONE appearance, and a put naming a pair that
         // already exists replaces it -- which is how a client moves a picture. notcurses animates
         // every sprite by re-sending a=p,i=N,p=1 at the new cursor position; appending instead left
@@ -861,9 +916,14 @@ public partial class InputHandler
             _terminal.DropPlacements(p => p.Kind == Graphics.PlacementKind.Kitty
                                           && p.ClientImageId == clientId
                                           && p.PlacementId == command.PlacementId);
+
+            // If the placement being replaced was relative, it is not any more. Whatever hangs
+            // from it stays, and follows it to where it now is.
+            ForgetRelativePlacementsOf(clientId, command.PlacementId);
         }
 
         PlaceImage(placement, Graphics.PlacementKind.Kitty, command.KeepCursor, clientId);
+        return Graphics.KittyError.None;
     }
 
     /// <summary>
@@ -895,7 +955,10 @@ public partial class InputHandler
             case 'a':
                 _terminal.Buffer.ClearImages();
                 if (alsoFree)
+                {
                     _kittyImages.Clear();
+                    _relative.ForgetAllVirtual();
+                }
                 break;
 
             // By image id, or by image number -- d=i and d=n name different identities, so each
@@ -982,6 +1045,12 @@ public partial class InputHandler
         // re-transmitted under this id show an image that has since been replaced in the registry,
         // and the client still means them when it names the id -- missing them left notcurses'
         // sprites on screen after it deleted them.
+        // Virtual and relative placements of the image go by name as well: a relative one drawn
+        // nowhere, or a virtual one, has no run for the drops below to find. What hangs from any of
+        // them is removed when the command ends.
+        ForgetRelativePlacementsOf(id, command.PlacementId);
+        _relative.ForgetVirtual(id, command.PlacementId);
+
         if (command.PlacementId != 0)
         {
             _terminal.DropPlacements(p => ((image is not null && p.ImageId == image.Id) || IsKittyPlacementOf(p, id))
@@ -1077,6 +1146,11 @@ public partial class InputHandler
             Graphics.KittyError.NotFound => "ENOENT:no such image",
             Graphics.KittyError.TooLarge => "EFBIG:image too large",
             Graphics.KittyError.Unsupported => "ENOTSUP:not supported",
+            Graphics.KittyError.NoParent => "ENOPARENT:no such parent placement",
+            Graphics.KittyError.Cycle => "ECYCLE:parent chain would loop",
+            Graphics.KittyError.TooDeep => "ETOODEEP:parent chain too deep",
+            Graphics.KittyError.TooMany => "ENOSPC:too many relative placements",
+            Graphics.KittyError.VirtualRelative => "EINVAL:a virtual placement cannot be relative",
             _ => "EINVAL:bad image data"
         };
 
@@ -1157,43 +1231,9 @@ public partial class InputHandler
             // One run per line. Cols is the picture's NATURAL width — deliberately NOT clipped to
             // the terminal, so a window widened later reveals more of the picture rather than
             // having lost it.
-            //
-            // The row's own slice of the source comes from the placement rather than the image,
-            // because a Kitty placement may be cropped and scaled: tileRow 3 of a stretched box is
-            // not the same pixels as tileRow 3 of the picture at its natural size.
-            if (placement.TryGetTileLayout(0, tileRow, out _, out var srcY, out _, out var srcHeight,
-                                           out _, out _, out _, out _))
-            {
-                line.AddPlacement(
-                    new Graphics.LinePlacement(
-                        placement.Image.Id,
-                        startCol,
-                        placement.Cols,
-                        srcX: placement.SourceX,
-                        srcY: srcY,
-                        srcWidth: placement.SourceWidth,
-                        srcHeight: srcHeight,
-                        kind: kind,
-                        placementId: placement.Id,
-                        offsetX: (short)placement.OffsetX,
-                        // Only the first row is shifted down inside its cell. Every row after it
-                        // starts at the top of its own, or the offset would be re-applied per row
-                        // and walk the picture down the screen.
-                        offsetY: tileRow == 0 ? (short)placement.OffsetY : (short)0,
-                        zIndex: (short)placement.ZIndex,
-                        serial: serial,
-                        // The scaling context TryGetTileLayout used, or the renderer cannot know
-                        // whether this strip is the picture at its own size or its share of a
-                        // stretched box -- and a stretched strip must fill its whole row.
-                        pxPerCellX: placement.Scaling == Graphics.ImageScaling.Natural
-                            ? 0
-                            : (float)placement.SourceWidth / placement.Cols,
-                        pxPerCellY: placement.Scaling == Graphics.ImageScaling.Natural
-                            ? 0
-                            : (float)placement.SourceHeight / placement.Rows,
-                        clientImageId: clientImageId),
-                    placement.Image);
-            }
+            if (TryBuildKittyRun(placement, tileRow, skipCols: 0, startCol, placement.Cols, serial,
+                                 clientImageId, out var run))
+                line.AddPlacement(run, placement.Image);
 
             lastRowDrawn = row;
             if (tileRow < placement.Rows - 1)

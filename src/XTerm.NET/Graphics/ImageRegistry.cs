@@ -109,6 +109,13 @@ internal sealed class ImageRegistry
         return true;
     }
 
+    /// <summary>
+    /// Whether <paramref name="id"/> still holds exactly <paramref name="image"/>, without making it
+    /// the most recently used -- a question asked on the way to freeing it, not a use.
+    /// </summary>
+    public bool Holds(uint id, TerminalImage image)
+        => _byId.TryGetValue(id, out var held) && ReferenceEquals(held, image);
+
     /// <summary>Resolves a client image number to the newest image stored under it.</summary>
     public bool TryGetByNumber(uint number, out uint id, out TerminalImage image)
     {

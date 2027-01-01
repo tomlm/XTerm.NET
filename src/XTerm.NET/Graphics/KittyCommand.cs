@@ -158,6 +158,24 @@ internal readonly struct KittyCommand
     public bool UnicodePlaceholder { get; init; }
 
     /// <summary>
+    /// P — the image id of the placement this one is positioned relative to. Zero means none: the
+    /// placement goes at the cursor as usual.
+    /// </summary>
+    public uint ParentImageId { get; init; }
+
+    /// <summary>Q — the parent's placement id. Zero means whichever placement of the parent image.</summary>
+    public int ParentPlacementId { get; init; }
+
+    /// <summary>H — columns from the parent's top-left cell. Negative moves left.</summary>
+    public int ParentOffsetCols { get; init; }
+
+    /// <summary>V — rows from the parent's top-left cell. Negative moves up.</summary>
+    public int ParentOffsetRows { get; init; }
+
+    /// <summary>Whether this names a parent, which makes it a relative placement.</summary>
+    public bool IsRelative => ParentImageId != 0;
+
+    /// <summary>
     /// Reads control data. Never fails: a key that makes no sense is left at its default, because
     /// a picture drawn slightly wrong is a better answer to a garbled command than silence.
     /// </summary>
@@ -182,6 +200,8 @@ internal readonly struct KittyCommand
         int zIndex = 0;
         char deleteTarget = 'a';
         bool placeholder = false;
+        uint parentImageId = 0;
+        int parentPlacementId = 0, parentOffsetCols = 0, parentOffsetRows = 0;
 
         foreach (var pair in Split(control, ','))
         {
@@ -244,6 +264,10 @@ internal readonly struct KittyCommand
                 case 'z': zIndex = ReadInt(value, zIndex); break;
                 case 'd': deleteTarget = value[0]; break;
                 case 'U': placeholder = ReadInt(value, 0) == 1; break;
+                case 'P': parentImageId = ReadUInt(value, 0); break;
+                case 'Q': parentPlacementId = ReadInt(value, parentPlacementId); break;
+                case 'H': parentOffsetCols = ReadInt(value, parentOffsetCols); break;
+                case 'V': parentOffsetRows = ReadInt(value, parentOffsetRows); break;
 
                 // Anything else is from a later revision of the protocol. Ignoring it is what lets
                 // a newer client talk to an older terminal, and is what the specification asks for.
@@ -280,7 +304,11 @@ internal readonly struct KittyCommand
             ComposeMode = composeMode,
             ZIndex = zIndex,
             DeleteTarget = deleteTarget,
-            UnicodePlaceholder = placeholder
+            UnicodePlaceholder = placeholder,
+            ParentImageId = parentImageId,
+            ParentPlacementId = parentPlacementId,
+            ParentOffsetCols = parentOffsetCols,
+            ParentOffsetRows = parentOffsetRows
         };
     }
 
