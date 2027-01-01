@@ -993,12 +993,17 @@ public partial class Terminal : IDisposable
         if (_disposed || string.IsNullOrEmpty(data))
             return;
 
+        var afterIdle = WriteFollowsIdle();
+
         _parsing = true;
         try { _parser.Parse(data); }
         finally { _parsing = false; }
 
         FlushStatusLineChange();
+        // Relative placements are part of this write's output, so they settle before EndWrite
+        // packs history and stamps the time the write ended.
         _inputHandler.AfterWrite();
+        EndWrite(afterIdle);
     }
 
     /// <summary>
@@ -1015,12 +1020,15 @@ public partial class Terminal : IDisposable
         if (_disposed || data.IsEmpty)
             return;
 
+        var afterIdle = WriteFollowsIdle();
+
         _parsing = true;
         try { _parser.Parse(data); }
         finally { _parsing = false; }
 
         FlushStatusLineChange();
         _inputHandler.AfterWrite();
+        EndWrite(afterIdle);
     }
 
     /// <summary>
@@ -1029,6 +1037,76 @@ public partial class Terminal : IDisposable
     public void WriteLine(string data)
     {
         Write(data + "\r\n");
+    }
+
+    /// <summary>
+    /// How long the terminal must have gone without a write for the next one to count as the end of
+    /// an idle spell, in milliseconds.
+    /// </summary>
+    /// <remarks>
+    /// Well past the gap between the chunks of a flood, which a host's read loop delivers back to
+    /// back, and well short of the gap between keystrokes.
+    /// </remarks>
+    private const long IdleWriteGapMs = 50;
+
+    /// <summary>
+    /// The most rows one write after an idle spell packs. That write is often a keystroke's echo,
+    /// made while the host holds its lock, so the pass is kept short: packing measured 210-310 ns
+    /// a row at 80 columns and 350-720 ns at 240, so this is at most about 0.75 ms. A larger
+    /// backlog is worked through over the idle spells that follow, or by a host calling
+    /// <see cref="CompactScrollback"/> itself.
+    /// </summary>
+    private const int IdleCompactionRows = 1024;
+
+    /// <summary><see cref="IdleClock"/> when the last write finished.</summary>
+    private long _lastWriteEnded;
+
+    /// <summary>
+    /// The millisecond clock idle spells are measured on. Tests drive it by hand instead of
+    /// sleeping.
+    /// </summary>
+    internal Func<long> IdleClock { get; set; } = static () => Environment.TickCount64;
+
+    private bool WriteFollowsIdle() => IdleClock() - _lastWriteEnded >= IdleWriteGapMs;
+
+    private void EndWrite(bool afterIdle)
+    {
+        // After the write, not before, so the output that ended the idle spell is on screen first.
+        if (afterIdle)
+            CompactScrollback(IdleCompactionRows);
+
+        _lastWriteEnded = IdleClock();
+    }
+
+    /// <summary>
+    /// Packs scrollback rows into a compact form now, rather than waiting for the terminal to go
+    /// idle. Returns how many rows it packed; zero means there was nothing left to pack, or
+    /// <see cref="TerminalOptions.CompactScrollback"/> is off.
+    /// </summary>
+    /// <param name="maxRows">The most rows to pack in this call, to bound how long it takes.</param>
+    /// <remarks>
+    /// <para>A row of the buffer costs 24 bytes a column however little is on it. A history row
+    /// that is packed keeps only what it holds -- its text up to its trailing blanks, at one byte
+    /// a character where that is enough, and each rendition once per run -- which for ordinary
+    /// output is a fifth of that or less. Nothing a caller can observe changes: every read of a
+    /// packed row gives what it gave before, a write restores the row first, and its
+    /// <see cref="Buffer.BufferLine.Version"/> does not move. Its
+    /// <see cref="Buffer.BufferLine.Cache"/> is cleared, as a write would.</para>
+    /// <para>The terminal does this by itself: the first <see cref="Write(string)"/> after a
+    /// pause of 50 ms packs up to 1,024 rows once its output is written, so the work never
+    /// competes with a flood. Call this instead from a host's own idle handler, to reclaim memory
+    /// without waiting for the next write; it is cheap to call when there is nothing to do.</para>
+    /// <para>Only the normal screen's scrollback is packed -- the screen itself is where writes
+    /// land, and the alternate screen keeps no history. Call it under the same contract as
+    /// <see cref="Write(string)"/>: on the thread that writes to the terminal, or serialized with
+    /// it. Reading rows from another thread while it runs is as safe as it is during a write.</para>
+    /// </remarks>
+    public int CompactScrollback(int maxRows = int.MaxValue)
+    {
+        if (_disposed || maxRows <= 0 || !Options.CompactScrollback || _normalBuffer is null)
+            return 0;
+
+        return _normalBuffer.CompactHistory(maxRows);
     }
 
     /// <summary>

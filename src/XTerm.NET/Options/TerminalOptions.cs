@@ -64,6 +64,27 @@ public class TerminalOptions : ICloneable
     internal Action<int>? ScrollbackChanged;
 
     /// <summary>
+    /// Whether scrollback rows are packed into a compact form once the terminal goes idle. On by
+    /// default.
+    /// </summary>
+    /// <remarks>
+    /// <para>A row costs 24 bytes a column whatever is on it -- about 2 KB at 80 columns, so a
+    /// scrollback of ordinary output is mostly blanks and repeated attributes. Packed, a row keeps
+    /// its text up to its trailing blanks, narrowed to one byte a character where that is enough,
+    /// and each rendition once per run, which for text is a fifth of the size or less at 80 columns
+    /// and smaller still at wider ones. The work is
+    /// done when output pauses -- see <see cref="Terminal.CompactScrollback"/> -- so it costs a
+    /// flood nothing.</para>
+    /// <para>Nothing observable changes: reading, searching, selecting, reflowing or writing a
+    /// packed row gives what it gave before, a write restores the row first, and its version does
+    /// not move. The default is on for that reason. Turn it off to keep every row in full form,
+    /// trading memory for the small cost of reading a packed row; rows already packed stay packed
+    /// until something writes to them.</para>
+    /// <para>Live: read each time the terminal would pack.</para>
+    /// </remarks>
+    public bool CompactScrollback { get; set; } = true;
+
+    /// <summary>
     /// Tab stop width.
     /// </summary>
     /// <remarks>
@@ -559,6 +580,7 @@ public class TerminalOptions : ICloneable
         Cols = other.Cols;
         Rows = other.Rows;
         Scrollback = other.Scrollback;
+        CompactScrollback = other.CompactScrollback;
         TabStopWidth = other.TabStopWidth;
         BellSound = other.BellSound;
         BellVolume = other.BellVolume;

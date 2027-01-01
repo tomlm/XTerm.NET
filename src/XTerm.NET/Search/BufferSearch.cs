@@ -346,11 +346,13 @@ public sealed class BufferSearch : IDisposable
             if (!Advance(lines, endRow, ref r, ref c, skipZeroWidth: i > 0))
                 return false;
 
-            var cell = lines[r]![c];
-            if (cell.Width == 0)
+            // The two fields rather than the whole cell: a packed history row can answer these
+            // without assembling the rest, and neither form has to copy 24 bytes to read eight.
+            var line = lines[r]!;
+            if (line.GetWidth(c) == 0)
                 return false;
 
-            if (Fold(cell.CodePoint, caseSensitive) != pattern[i])
+            if (Fold(line.GetCodePoint(c), caseSensitive) != pattern[i])
                 return false;
 
             afterRow = r;
@@ -383,7 +385,7 @@ public sealed class BufferSearch : IDisposable
                 continue;
             }
 
-            if (skipZeroWidth && lines[row]![col].Width == 0)
+            if (skipZeroWidth && line.GetWidth(col) == 0)
             {
                 col++;
                 continue;
