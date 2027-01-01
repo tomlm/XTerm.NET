@@ -264,6 +264,20 @@ public enum TerminalMode
     SynchronizedOutput = 2026,
 
     /// <summary>
+    /// Visibility reports: tell the application whenever the host says the terminal became
+    /// visible or stopped being visible.
+    /// </summary>
+    /// <remarks>
+    /// <para>Set means the application wants <c>CSI ? 999 ; 1 n</c> (potentially visible) or
+    /// <c>CSI ? 999 ; 2 n</c> (not visible) each time <see cref="Terminal.Visible"/> changes, and one
+    /// straight away with the current state. It exists so a program can stop animating or polling
+    /// while nobody can see it. <c>CSI ? 998 n</c> asks for the same report once, whether or not
+    /// this is set.</para>
+    /// <para>As in Ghostty, which defined it.</para>
+    /// </remarks>
+    VisibilityReports = 2033,
+
+    /// <summary>
     /// In-band window resize notifications: report the text area size on every resize.
     /// </summary>
     /// <remarks>
