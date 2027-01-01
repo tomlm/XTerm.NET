@@ -118,6 +118,39 @@ public class TerminalBuffer
     }
 
     /// <summary>
+    /// Where <see cref="CompactHistory"/> picks up: every history row above it has been offered to
+    /// <see cref="BufferLine.Pack"/>. Counted in the same running numbering as
+    /// <see cref="TrimmedLines"/>, so a row trimmed off the top moves it without anything on the
+    /// scroll path having to say so.
+    /// </summary>
+    private long _compactedThrough;
+
+    /// <summary>
+    /// Packs up to <paramref name="maxRows"/> history rows that are not packed yet, oldest first.
+    /// </summary>
+    /// <returns>How many rows were packed.</returns>
+    /// <remarks>
+    /// Only rows above <see cref="YBase"/> -- the scrollback -- are candidates; the screen is where
+    /// writes land. Each call resumes where the last stopped, so a pass costs the rows it packs,
+    /// not the length of the history.
+    /// </remarks>
+    internal int CompactHistory(int maxRows)
+    {
+        var row = (int)Math.Clamp(_compactedThrough - _trimmedLines, 0, _yBase);
+        var packed = 0;
+
+        while (row < _yBase && packed < maxRows)
+        {
+            if (_lines[row] is { } line && line.Pack())
+                packed++;
+            row++;
+        }
+
+        _compactedThrough = _trimmedLines + row;
+        return packed;
+    }
+
+    /// <summary>
     /// Fired synchronously before a line scrolls out of the active viewport and can be recycled.
     /// </summary>
     internal event Action<BufferLine>? LineExitedViewport;
@@ -879,6 +912,11 @@ public class TerminalBuffer
     {
         if (newCols != _cols || newRows != _rows)
             _resizes++;
+
+        // Reflow restores the wrapped groups it rewrites and moves rows about, so the next
+        // compaction starts over from the top. Rows still packed are skipped for the cost of a
+        // field read.
+        _compactedThrough = _trimmedLines;
 
         // Only a wrap chain drops its pictures now. Reflow re-wraps a logical line by copying
         // ranges of cells between lines, and a run anchored to a column would end up describing
