@@ -1,3 +1,4 @@
+using XTerm.Events;
 using XTerm.Options;
 using XTerm.Parser;
 
@@ -215,6 +216,235 @@ public class CustomHandlerTests
     {
         var terminal = NewTerminal();
         Assert.Throws<ArgumentOutOfRangeException>(() => terminal.RegisterExecuteHandler(code, () => true));
+    }
+
+    private static readonly string Bel = ((char)0x07).ToString();
+    private static readonly string St = Esc + "\\";
+
+    private static string Osc(string payload, string terminator) => Esc + "]" + payload + terminator;
+
+    [Fact]
+    public void An_OSC_handler_that_consumes_the_title_leaves_it_unchanged()
+    {
+        var terminal = NewTerminal();
+        var seen = new List<string>();
+        var titleChanged = false;
+        terminal.TitleChanged += (_, _) => titleChanged = true;
+        terminal.RegisterOscHandler(2, text => { seen.Add(text); return true; });
+
+        terminal.Write(Osc("2;from the program", Bel));
+
+        Assert.Equal(new[] { "from the program" }, seen);
+        Assert.False(titleChanged);
+        Assert.NotEqual("from the program", terminal.Title);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_OSC_5522_handler_that_consumes_a_clipboard_write_gets_no_reply_from_the_terminal(bool writesEnabled)
+    {
+        // The case the handler exists for: a host that asks its user first has to answer itself, so
+        // the terminal must not have answered already -- with DONE when writes are enabled, or EPERM
+        // when they are not.
+        string[] write =
+        [
+            Osc("5522;type=write", St),
+            Osc("5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGVsbG8=", St),
+            Osc("5522;type=wdata", St),
+        ];
+
+        var plain = new Terminal(new TerminalOptions { Cols = 20, Rows = 4, ClipboardWriteEnabled = writesEnabled });
+        var plainReplies = new List<string>();
+        plain.DataReceived += (_, e) => plainReplies.Add(e.Data);
+        foreach (var chunk in write)
+            plain.Write(chunk);
+        Assert.NotEmpty(plainReplies);
+
+        var terminal = new Terminal(new TerminalOptions { Cols = 20, Rows = 4, ClipboardWriteEnabled = writesEnabled });
+        var replies = new List<string>();
+        var clipboardWrites = 0;
+        var seen = new List<string>();
+        terminal.DataReceived += (_, e) => replies.Add(e.Data);
+        terminal.ClipboardWriteRequested += (_, _) => clipboardWrites++;
+        terminal.RegisterOscHandler(5522, data => { seen.Add(data); return true; });
+        foreach (var chunk in write)
+            terminal.Write(chunk);
+
+        Assert.Empty(replies);
+        Assert.Equal(0, clipboardWrites);
+        Assert.Equal(new[] { "type=write", "type=wdata:mime=dGV4dC9wbGFpbg==;aGVsbG8=", "type=wdata" }, seen);
+    }
+
+    [Fact]
+    public void An_OSC_handler_that_declines_leaves_the_built_in_handling_in_place()
+    {
+        var terminal = NewTerminal();
+        var seen = 0;
+        terminal.RegisterOscHandler(2, _ => { seen++; return false; });
+
+        terminal.Write(Osc("2;kept", Bel));
+
+        Assert.Equal(1, seen);
+        Assert.Equal("kept", terminal.Title);
+    }
+
+    [Fact]
+    public void The_newest_OSC_handler_runs_first_and_an_older_one_runs_when_it_declines()
+    {
+        var terminal = NewTerminal();
+        var calls = new List<string>();
+        terminal.RegisterOscHandler(2, _ => { calls.Add("oldest"); return true; });
+        terminal.RegisterOscHandler(2, _ => { calls.Add("middle"); return true; });
+        terminal.RegisterOscHandler(2, _ => { calls.Add("newest"); return false; });
+
+        terminal.Write(Osc("2;title", Bel));
+
+        Assert.Equal(new[] { "newest", "middle" }, calls);
+        Assert.NotEqual("title", terminal.Title);
+    }
+
+    [Fact]
+    public void Disposing_an_OSC_handler_restores_the_built_in_handling()
+    {
+        var terminal = NewTerminal();
+        var calls = 0;
+        var registration = terminal.RegisterOscHandler(2, _ => { calls++; return true; });
+
+        terminal.Write(Osc("2;swallowed", Bel));
+        registration.Dispose();
+        registration.Dispose();
+        terminal.Write(Osc("2;restored", Bel));
+
+        Assert.Equal(1, calls);
+        Assert.Equal("restored", terminal.Title);
+    }
+
+    [Fact]
+    public void An_OSC_handler_can_unregister_itself_while_it_runs()
+    {
+        var terminal = NewTerminal();
+        var calls = 0;
+        IDisposable? registration = null;
+        registration = terminal.RegisterOscHandler(2, _ =>
+        {
+            calls++;
+            registration!.Dispose();
+            return true;
+        });
+
+        terminal.Write(Osc("2;first", Bel) + Osc("2;second", Bel));
+
+        Assert.Equal(1, calls);
+        Assert.Equal("second", terminal.Title);
+    }
+
+    [Fact]
+    public void An_OSC_handler_sees_only_its_own_code()
+    {
+        var terminal = NewTerminal();
+        var seen = new List<string>();
+        terminal.RegisterOscHandler(2, text => { seen.Add(text); return true; });
+
+        terminal.Write(Osc("0;both", Bel) + Osc("1;icon", Bel) + Osc("22;pointer", Bel) + Osc("2;window", Bel));
+
+        Assert.Equal(new[] { "window" }, seen);
+        Assert.Equal("both", terminal.Title);
+        Assert.Equal("icon", terminal.IconTitle);
+    }
+
+    [Theory]
+    [InlineData("+2;signed")]
+    [InlineData(" 2;padded")]
+    [InlineData("x;named")]
+    public void An_OSC_whose_command_is_not_a_plain_number_reaches_no_handler_and_no_built_in(string payload)
+    {
+        // The handler and the built-in handling read the command the same way, so a program cannot
+        // reach the built-in one past a host's handler by spelling the number differently.
+        var terminal = NewTerminal();
+        var calls = 0;
+        var received = new List<TerminalEvents.OscReceivedEventArgs>();
+        terminal.OscReceived += (_, e) => received.Add(e);
+        terminal.RegisterOscHandler(2, _ => { calls++; return true; });
+
+        terminal.Write(Osc(payload, Bel));
+
+        Assert.Equal(0, calls);
+        Assert.Equal(-1, Assert.Single(received).Code);
+        Assert.False(received[0].Recognized);
+        Assert.DoesNotContain(payload[(payload.IndexOf(';') + 1)..], terminal.Title);
+    }
+
+    [Fact]
+    public void An_OSC_handler_gets_the_payload_with_its_later_semicolons()
+    {
+        var terminal = NewTerminal();
+        string? seen = null;
+        terminal.RegisterOscHandler(8, data => { seen = data; return true; });
+
+        terminal.Write(Osc("8;id=a;https://example.com/?x=1;y=2", St));
+
+        Assert.Equal("id=a;https://example.com/?x=1;y=2", seen);
+    }
+
+    [Fact]
+    public void An_OSC_handler_gets_an_empty_payload_when_there_is_no_semicolon()
+    {
+        var terminal = NewTerminal();
+        string? seen = null;
+        terminal.RegisterOscHandler(104, data => { seen = data; return true; });
+
+        terminal.Write(Osc("104", Bel));
+
+        Assert.Equal("", seen);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_OSC_handler_runs_for_either_terminator_and_across_split_writes(bool bel)
+    {
+        var terminal = NewTerminal();
+        var seen = new List<string>();
+        terminal.RegisterOscHandler(2, text => { seen.Add(text); return true; });
+        var sequence = Osc("2;split title", bel ? Bel : St);
+
+        terminal.Write(Osc("2;whole", bel ? Bel : St));
+        foreach (var ch in sequence)
+            terminal.Write(ch.ToString());
+
+        Assert.Equal(new[] { "whole", "split title" }, seen);
+        Assert.NotEqual("whole", terminal.Title);
+        Assert.NotEqual("split title", terminal.Title);
+    }
+
+    [Fact]
+    public void OscReceived_is_raised_once_for_a_consumed_sequence_after_the_handler()
+    {
+        var terminal = NewTerminal();
+        var order = new List<string>();
+        var received = new List<TerminalEvents.OscReceivedEventArgs>();
+        terminal.RegisterOscHandler(2, _ => { order.Add("handler"); return true; });
+        terminal.OscReceived += (_, e) => { order.Add("event"); received.Add(e); };
+
+        terminal.Write(Osc("2;a;b", St));
+
+        Assert.Equal(new[] { "handler", "event" }, order);
+        var e = Assert.Single(received);
+        Assert.Equal("2", e.Identifier);
+        Assert.Equal(2, e.Code);
+        Assert.Equal("a;b", e.Data);
+        Assert.Equal("2;a;b", e.Raw);
+        Assert.True(e.Recognized);
+        Assert.False(e.EndedWithBel);
+    }
+
+    [Fact]
+    public void An_OSC_handler_needs_a_code_and_a_handler()
+    {
+        var terminal = NewTerminal();
+        Assert.Throws<ArgumentOutOfRangeException>(() => terminal.RegisterOscHandler(-1, _ => true));
+        Assert.Throws<ArgumentNullException>(() => terminal.RegisterOscHandler(2, null!));
     }
 
     [Fact]
