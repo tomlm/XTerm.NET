@@ -2020,6 +2020,13 @@ public partial class InputHandler
                     _terminal.SendInBandResizeReport();
                     break;
 
+                case TerminalMode.VisibilityReports:
+                    _terminal.VisibilityReports = true;
+                    // Every time, including when the mode was already set, as Ghostty does: the
+                    // application learns the current state without a separate query.
+                    _terminal.SendVisibilityReport();
+                    break;
+
                 case TerminalMode.BracketedPasteMode:
                     _terminal.BracketedPasteMode = true;
                     break;

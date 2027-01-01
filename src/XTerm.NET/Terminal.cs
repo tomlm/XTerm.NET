@@ -1389,6 +1389,7 @@ public partial class Terminal : IDisposable
         AltSendsEscape = false;
         Win32InputMode = false;
         InBandResize = false;
+        VisibilityReports = false;  // the mode only: Visible is the host's, not the session's
         // The three Sixel modes survived RIS, so DECRQM went on reporting mode 80 as set after a
         // reset and the next image drew with the previous program's geometry. Their defaults are
         // not all false, which is why they are named rather than cleared in a loop.
