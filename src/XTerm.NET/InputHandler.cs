@@ -1244,13 +1244,28 @@ public partial class InputHandler
 
         var arg = parts.Length > 1 ? parts[1] : string.Empty;
 
+        // Digits only, as xterm.js reads an OSC identifier. Parsed once and used for the host's
+        // handlers and the built-in ones alike: were the two to disagree, a program could write
+        // "+5522" or " 5522" and reach the built-in clipboard past a handler a host put on 5522.
+        var code = int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : -1;
+
+        // A host's handler consumes the sequence before the terminal sees it. OscReceived is still
+        // raised, with Recognized set: it reports what arrived, and a listener must not lose a
+        // sequence because a host acted on it.
+        var custom = _terminal.OscHandlers;
+        if (custom is not null && EscapeSequenceParser.RunOscHandlers(custom, code, arg))
+        {
+            _terminal.RaiseOscReceived(parts[0], code, arg, data, recognized: true);
+            return;
+        }
+
         // Whether this sequence reached a handler. Cleared by the branches that do nothing with it,
         // so a listener can tell "the terminal acted on this" from "the terminal saw it and moved on".
         var recognized = true;
 
-        // Try to parse as OscCommand enum
-        if (parts[0].TryParseOscCommand(out OscCommand command))
+        if (code >= 0 && Enum.IsDefined(typeof(OscCommand), code))
         {
+            var command = (OscCommand)code;
             switch (command)
             {
                 case OscCommand.SetIconAndTitle:
@@ -1358,8 +1373,8 @@ public partial class InputHandler
             // the first ';' is program output, and without one it is the whole payload.
             recognized = false;
             System.Diagnostics.Debug.WriteLine(
-                int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                    ? $"Unknown OSC sequence: {number}"
+                code >= 0
+                    ? $"Unknown OSC sequence: {code}"
                     : $"Unknown OSC sequence: non-numeric command, {parts[0].Length} chars");
         }
 
@@ -1368,7 +1383,7 @@ public partial class InputHandler
         // so with Recognized, and stop compensating by itself once a code lands here.
         _terminal.RaiseOscReceived(
             parts[0],
-            int.TryParse(parts[0], out var code) ? code : -1,
+            code,
             arg,
             data,
             recognized);

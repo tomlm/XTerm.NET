@@ -191,6 +191,7 @@ public class EscapeSequenceParser
     private Func<bool>[]?[]? _executeHandlers;
     private Dictionary<string, Func<Params, bool>[]>? _csiHandlers;
     private Dictionary<string, Func<bool>[]>? _escHandlers;
+    private Dictionary<int, Func<string, bool>[]>? _oscHandlers;
 
     /// <summary>One past the highest code <see cref="RegisterExecuteHandler"/> accepts: the end of C1.</summary>
     private const int ExecuteCodeLimit = 0xA0;
@@ -293,6 +294,34 @@ public class EscapeSequenceParser
         });
     }
 
+    /// <summary>The OSC handlers, for <see cref="InputHandler.HandleOsc"/> to run. Null while none is registered.</summary>
+    internal Dictionary<int, Func<string, bool>[]>? OscHandlers => _oscHandlers;
+
+    /// <summary>
+    /// Registers a handler for an OSC sequence, ahead of the built-in handling. See
+    /// <see cref="Terminal.RegisterOscHandler"/>.
+    /// </summary>
+    /// <remarks>
+    /// Internal, unlike its neighbours, because the parser does not run these itself: an OSC is
+    /// split into its code and payload once, in <see cref="InputHandler.HandleOsc"/>, which also
+    /// raises <see cref="Terminal.OscReceived"/> for a consumed sequence. Held here so that all four
+    /// tables share one lock and one way of being replaced.
+    /// </remarks>
+    internal IDisposable RegisterOscHandler(int code, Func<string, bool> handler)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(code);
+        ArgumentNullException.ThrowIfNull(handler);
+
+        lock (_handlerLock)
+            _oscHandlers = WithHandler(_oscHandlers, code, handler);
+
+        return new Registration(() =>
+        {
+            lock (_handlerLock)
+                _oscHandlers = WithoutHandler(_oscHandlers, code, handler);
+        });
+    }
+
     // Kept out of the On* methods so they stay small; reached only when something is registered.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool RunExecuteHandlers(Func<bool>[]?[] table, int code)
@@ -339,6 +368,21 @@ public class EscapeSequenceParser
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool RunOscHandlers(Dictionary<int, Func<string, bool>[]> table, int code, string data)
+    {
+        if (!table.TryGetValue(code, out var handlers))
+            return false;
+
+        for (var k = handlers.Length - 1; k >= 0; k--)
+        {
+            if (handlers[k](data))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>A copy of <paramref name="handlers"/> with <paramref name="handler"/> last, which is where dispatch starts.</summary>
     private static T[] Append<T>(T[]? handlers, T handler)
     {
@@ -373,19 +417,20 @@ public class EscapeSequenceParser
         return result;
     }
 
-    private static Dictionary<string, T[]> WithHandler<T>(Dictionary<string, T[]>? table, string identifier, T handler)
+    // Keyed by string for CSI and ESC, where the default comparer is already ordinal, and by code for OSC.
+    private static Dictionary<TKey, T[]> WithHandler<TKey, T>(Dictionary<TKey, T[]>? table, TKey identifier, T handler) where TKey : notnull
     {
-        var result = table is null ? new Dictionary<string, T[]>(StringComparer.Ordinal) : new Dictionary<string, T[]>(table, StringComparer.Ordinal);
+        var result = table is null ? new Dictionary<TKey, T[]>() : new Dictionary<TKey, T[]>(table);
         result[identifier] = Append(result.GetValueOrDefault(identifier), handler);
         return result;
     }
 
-    private static Dictionary<string, T[]>? WithoutHandler<T>(Dictionary<string, T[]>? table, string identifier, T handler) where T : Delegate
+    private static Dictionary<TKey, T[]>? WithoutHandler<TKey, T>(Dictionary<TKey, T[]>? table, TKey identifier, T handler) where TKey : notnull where T : Delegate
     {
         if (table is null || !table.TryGetValue(identifier, out var handlers))
             return table;
 
-        var result = new Dictionary<string, T[]>(table, StringComparer.Ordinal);
+        var result = new Dictionary<TKey, T[]>(table);
         if (Remove(handlers, handler) is { } remaining)
             result[identifier] = remaining;
         else

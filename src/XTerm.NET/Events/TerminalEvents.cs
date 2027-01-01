@@ -462,8 +462,9 @@ public static class TerminalEvents
         public string Raw { get; }
 
         /// <summary>
-        /// Whether the terminal dispatched this sequence itself. False means it was ignored, and a
-        /// handler is the only thing that will act on it.
+        /// Whether the terminal dispatched this sequence itself, or a handler registered with
+        /// <see cref="XTerm.Terminal.RegisterOscHandler"/> consumed it. False means it was ignored,
+        /// and a handler is the only thing that will act on it.
         /// </summary>
         public bool Recognized { get; }
 
