@@ -73,8 +73,15 @@ switch (mode)
         WidthProbe.Run(int.Parse(ArgOr(args, "--millions", "20")));
         return 0;
 
+    case "memory":
+        MemoryProbe.Run(
+            rows: int.Parse(ArgOr(args, "--rows", "20000")),
+            widths: ArgOr(args, "--cols", "80,240").Split(',').Select(int.Parse).ToArray());
+        return 0;
+
     default:
-        Console.Error.WriteLine("Usage: <bench|soak|alloc|ci|compare|layout|unicode|flood|width|bytes>");
+        Console.Error.WriteLine("Usage: <bench|soak|alloc|ci|compare|layout|unicode|flood|width|bytes|memory>");
+        Console.Error.WriteLine("  memory  [--rows N] [--cols 80,240]");
         Console.Error.WriteLine("  ci      --out FILE [--chars N] [--warm-chars N]");
         Console.Error.WriteLine("  compare --base F [F...] --head F [F...] [--out FILE] [--time-floor F] [--label TEXT]");
         return 2;

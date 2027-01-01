@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Collections;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace XTerm.Buffer;
@@ -9,7 +11,29 @@ namespace XTerm.Buffer;
 /// </summary>
 public partial class BufferLine : IEnumerable<BufferCell>
 {
-    private BufferCell[] _cells;
+    /// <summary>
+    /// The cells, or null while the line is packed — see <see cref="_packed"/>.
+    /// </summary>
+    /// <remarks>
+    /// Writes go through <see cref="Cells"/>, which restores the array first; reads test for null
+    /// and read the packed form instead, so reading never changes which form the line is in.
+    /// </remarks>
+    private BufferCell[]? _cells;
+
+    /// <summary>
+    /// The line's cells in compact form (<see cref="PackedCells"/>), or null — which is every line
+    /// that has not sat idle in the scrollback.
+    /// </summary>
+    /// <remarks>
+    /// <para>Exactly one of this and <see cref="_cells"/> is set, except for the moment between
+    /// the two writes that switch forms. A reader on another thread — a renderer that reads
+    /// without the terminal lock — is safe through that moment for two reasons: neither form is
+    /// ever changed once it has been replaced, so a form it picked up just before the switch
+    /// still holds the same cells, and <see cref="ReadStorage"/> tries again when it finds
+    /// neither. Which of the two writes comes first does not matter.</para>
+    /// <para>The array is immutable once published, so a clone can share it.</para>
+    /// </remarks>
+    private byte[]? _packed;
 
     /// <summary>
     /// The picture runs shown on this line, or null — which is every line, in almost every session.
@@ -118,6 +142,179 @@ public partial class BufferLine : IEnumerable<BufferCell>
         Cache = null;
     }
 
+    /// <summary>A line holding <paramref name="packed"/> as its cells. What cloning a packed line makes.</summary>
+    private BufferLine(int length, byte[] packed)
+    {
+        _length = length;
+        _packed = packed;
+        _lineAttribute = LineAttribute.Normal;
+    }
+
+    /// <summary>
+    /// Whether the line's cells are currently held in compact form. Reading a packed line gives
+    /// exactly what reading it unpacked would; writing to it restores the full form first.
+    /// </summary>
+    internal bool IsPacked => _cells is null;
+
+    /// <summary>
+    /// The cell array for writing, restored from the packed form first if the line is packed.
+    /// Every write to the cells takes the array from here.
+    /// </summary>
+    private BufferCell[] Cells => _cells ?? Unpack();
+
+    /// <summary>
+    /// Fills the whole of a packed line without restoring it first, since every cell is about to be
+    /// overwritten. A default blank keeps the line packed, as the shared blank row -- so clearing a
+    /// packed history allocates nothing and leaves it packed; any other fill gets a fresh array.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void FillPackedRow(BufferCell fillCell)
+    {
+        var blank = PackedCells.Uniform(fillCell, _length);
+        if (blank is not null)
+        {
+            Volatile.Write(ref _packed, blank);
+            return;
+        }
+
+        var cells = new BufferCell[_length];
+        Array.Fill(cells, fillCell);
+        PublishStorage(_length, cells, null);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RestoreThenWrite(int index, ReadOnlySpan<char> text, AttributeData attributes)
+    {
+        Unpack();
+        SetSingleWidthRun(index, text, attributes);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RestoreThenWrite(int index, ReadOnlySpan<byte> ascii, AttributeData attributes)
+    {
+        Unpack();
+        SetSingleWidthRun(index, ascii, attributes);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private BufferCell[] Unpack()
+    {
+        // Only a writer gets here, and writes are serialized, so the packed form cannot go away
+        // underneath it.
+        var cells = new BufferCell[_length];
+        new PackedCells.Reader(_packed!).CopyTo(cells);
+
+        // Not a change of content, so neither the version nor the cache moves. See _packed for
+        // why a reader racing this switch is safe.
+        Volatile.Write(ref _cells, cells);
+        Volatile.Write(ref _packed, null);
+        return cells;
+    }
+
+    /// <summary>
+    /// Replaces the cell array with its compact form, when that is smaller.
+    /// </summary>
+    /// <returns>True if the line was packed by this call.</returns>
+    /// <remarks>
+    /// <para>Content is unchanged, so <see cref="Version"/> does not move. <see cref="Cache"/> is
+    /// dropped: a renderer keeps a line's formatted runs there, which for an idle history row are
+    /// often larger than the cells, and the runs are rebuilt the next time the row is drawn.
+    /// Clearing it also reads, to a renderer that stamps the cache before reading a row and
+    /// checks the stamp after, as a write — so a read that overlapped the switch is retried
+    /// rather than cached.</para>
+    /// <para>Call it under the same contract as writing to the terminal.</para>
+    /// </remarks>
+    internal bool Pack()
+    {
+        var cells = _cells;
+        if (cells is null)
+            return false;
+
+        var packed = PackedCells.Pack(cells);
+        if (packed is null)
+            return false;
+
+        Volatile.Write(ref _packed, packed);
+        Cache = null;
+        Volatile.Write(ref _cells, null);
+        return true;
+    }
+
+    /// <summary>
+    /// Reads whichever form the line is in, for a reader that may be racing a switch between them:
+    /// the packed form, or null with the cell array in <paramref name="cells"/>.
+    /// </summary>
+    private byte[]? ReadStorage(out BufferCell[]? cells)
+    {
+        while (true)
+        {
+            var packed = Volatile.Read(ref _packed);
+            if (packed is not null)
+            {
+                cells = null;
+                return packed;
+            }
+
+            // Null here means the reads fell between the two writes of a switch, which a writer
+            // finishes at once, so another pass finds the form it switched to.
+            cells = Volatile.Read(ref _cells);
+            if (cells is not null)
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Puts new storage and length in place. A reader that does not take the lock checks an index
+    /// against <see cref="_length"/> and then reads the storage, so when the row grows the storage
+    /// is published first and the longer length after it. (A packed form is safe either way,
+    /// since columns past its stored cells read as its fill.) Shrinking has no order that is safe
+    /// for such a reader -- one already past the check against the old length can meet the
+    /// shorter array whichever is written first -- and is no worse than it always was.
+    /// </summary>
+    private void PublishStorage(int length, BufferCell[]? cells, byte[]? packed)
+    {
+        if (cells is not null)
+        {
+            Volatile.Write(ref _cells, cells);
+            Volatile.Write(ref _packed, null);
+        }
+        else
+        {
+            Volatile.Write(ref _packed, packed);
+            Volatile.Write(ref _cells, null);
+        }
+
+        Volatile.Write(ref _length, length);
+    }
+
+    /// <summary>The cell at <paramref name="index"/>, which must be inside the line, whichever form it is in.</summary>
+    private BufferCell CellAt(int index)
+    {
+        var cells = _cells;
+        return cells is not null ? cells[index] : PackedCellAt(index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private BufferCell PackedCellAt(int index)
+    {
+        var packed = ReadStorage(out var cells);
+        return packed is null ? cells![index] : new PackedCells.Reader(packed).CellAt(index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int PackedCodePointAt(int index)
+    {
+        var packed = ReadStorage(out var cells);
+        return packed is null ? cells![index].CodePoint : new PackedCells.Reader(packed).CodePointAt(index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int PackedWidthAt(int index)
+    {
+        var packed = ReadStorage(out var cells);
+        return packed is null ? cells![index].Width : new PackedCells.Reader(packed).WidthAt(index);
+    }
+
     /// <summary>
     /// Gets or sets a cell at a specific column.
     /// </summary>
@@ -127,7 +324,8 @@ public partial class BufferLine : IEnumerable<BufferCell>
         {
             if (index < 0 || index >= _length)
                 return BufferCell.Empty;
-            return _cells[index];
+            var cells = _cells;
+            return cells is not null ? cells[index] : PackedCellAt(index);
         }
         set
         {
@@ -136,7 +334,7 @@ public partial class BufferLine : IEnumerable<BufferCell>
                 if (value.Width == 2)
                     HasWideCells = true;
 
-                _cells[index] = value;
+                Cells[index] = value;
                 MarkChanged();
             }
         }
@@ -162,18 +360,19 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </remarks>
     internal void RepairAround(int start, int end)
     {
-        if (start > 0 && start < _length && GetWidth(start - 1) == 2)
+        var cells = Cells;
+        if (start > 0 && start < _length && cells[start - 1].Width == 2)
         {
             var orphan = BufferCell.Space;
-            orphan.Attributes = _cells[start - 1].Attributes;
-            _cells[start - 1] = orphan;
+            orphan.Attributes = cells[start - 1].Attributes;
+            cells[start - 1] = orphan;
         }
 
-        if (end < _length && end > 0 && _cells[end - 1].Width == 2)
+        if (end < _length && end > 0 && cells[end - 1].Width == 2)
         {
             var orphan = BufferCell.Space;
-            orphan.Attributes = _cells[end].Attributes;
-            _cells[end] = orphan;
+            orphan.Attributes = cells[end].Attributes;
+            cells[end] = orphan;
         }
     }
 
@@ -187,7 +386,7 @@ public partial class BufferLine : IEnumerable<BufferCell>
             if (cell.Width == 2)
                 HasWideCells = true;
 
-            _cells[index] = cell;
+            Cells[index] = cell;
 
             // Printing over a Sixel picture replaces that part of it. With tiles in cells this
             // happened for free; with runs it is explicit. One field test on the overwhelmingly
@@ -217,7 +416,16 @@ public partial class BufferLine : IEnumerable<BufferCell>
         if (index < 0 || text.Length == 0 || index + text.Length > _length)
             return;
 
-        var cells = _cells.AsSpan(index, text.Length);
+        // Not through Cells: with the restore's call inline here, scroll-ascii soaked about 6%
+        // slower. A packed line leaves by the cold path instead, which restores it and comes back.
+        var array = _cells;
+        if (array is null)
+        {
+            RestoreThenWrite(index, text, attributes);
+            return;
+        }
+
+        var cells = array.AsSpan(index, text.Length);
         for (var i = 0; i < text.Length; i++)
         {
             cells[i].CodePoint = text[i];
@@ -249,7 +457,14 @@ public partial class BufferLine : IEnumerable<BufferCell>
         if (index < 0 || ascii.Length == 0 || index + ascii.Length > _length)
             return;
 
-        var cells = _cells.AsSpan(index, ascii.Length);
+        var array = _cells;   // as in the char overload
+        if (array is null)
+        {
+            RestoreThenWrite(index, ascii, attributes);
+            return;
+        }
+
+        var cells = array.AsSpan(index, ascii.Length);
         for (var i = 0; i < ascii.Length; i++)
         {
             cells[i].CodePoint = ascii[i];
@@ -274,7 +489,10 @@ public partial class BufferLine : IEnumerable<BufferCell>
     public int GetCodePoint(int index)
     {
         if (index >= 0 && index < _length)
-            return _cells[index].CodePoint;
+        {
+            var cells = _cells;
+            return cells is not null ? cells[index].CodePoint : PackedCodePointAt(index);
+        }
         return 0;
     }
 
@@ -288,24 +506,33 @@ public partial class BufferLine : IEnumerable<BufferCell>
 
         var oldLength = _length;
 
-        if (cols > _length)
+        // A packed line stays packed through a resize whenever its form already describes the
+        // result, so widening or narrowing the window does not restore the whole scrollback: the
+        // columns past the stored cells read as its trailing fill, so narrowing only has to keep
+        // the stored cells, and widening only needs that fill to be what the new columns get.
+        if (_cells is not null || !PackedSurvivesResize(cols, fillCell))
         {
+            var cells = Cells;
             var newCells = new BufferCell[cols];
-            Array.Copy(_cells, newCells, _length);
-            for (int i = _length; i < cols; i++)
+            if (cols > oldLength)
             {
-                newCells[i] = fillCell;
+                Array.Copy(cells, newCells, oldLength);
+                for (int i = oldLength; i < cols; i++)
+                {
+                    newCells[i] = fillCell;
+                }
             }
-            _cells = newCells;
+            else
+            {
+                Array.Copy(cells, newCells, cols);
+            }
+            PublishStorage(cols, newCells, null);
         }
         else
         {
-            var newCells = new BufferCell[cols];
-            Array.Copy(_cells, newCells, cols);
-            _cells = newCells;
+            Volatile.Write(ref _length, cols);
         }
         MarkChanged();
-        _length = cols;
 
         // A block cut in half by a narrowing does not survive it: the run says which columns hold
         // which part of a scaled glyph, and the columns past the new width are gone. What is left of
@@ -314,6 +541,13 @@ public partial class BufferLine : IEnumerable<BufferCell>
         // group holding a run alone precisely so that stays true.
         if (_sizedRuns is not null && cols < oldLength)
             EraseSizedRunsOver(cols, oldLength - cols, blankAll: true);
+    }
+
+    /// <summary>Whether this packed line can take a new width without being restored. See <see cref="Resize"/>.</summary>
+    private bool PackedSurvivesResize(int cols, BufferCell fillCell)
+    {
+        var reader = new PackedCells.Reader(_packed!);
+        return reader.Stored <= cols && (cols < _length || reader.Fill.Equals(fillCell));
     }
 
     /// <summary>
@@ -339,9 +573,17 @@ public partial class BufferLine : IEnumerable<BufferCell>
                 endCol++;
         }
 
-        for (int i = startCol; i < endCol && i < _length; i++)
+        if (_cells is null && startCol == 0 && endCol >= _length)
         {
-            _cells[i] = fillCell;
+            FillPackedRow(fillCell);
+        }
+        else
+        {
+            var cells = Cells;
+            for (int i = startCol; i < endCol && i < _length; i++)
+            {
+                cells[i] = fillCell;
+            }
         }
 
         // Erasing takes any picture in the span with it -- overlays included, unlike printing.
@@ -387,13 +629,19 @@ public partial class BufferLine : IEnumerable<BufferCell>
         // later repair skip it -- reintroducing exactly the orphan this PR exists to prevent.
         HasWideCells |= src.HasWideCells;
 
+        // The source is restored as well as the destination. It is on the writer's thread like
+        // everything here, and the callers that copy out of history -- reflow -- write the same
+        // wrapped group they read from, so it would be restored a moment later anyway.
+        var cells = Cells;
+        var srcCells = src.Cells;
+
         if (applyInReverse)
         {
             for (int i = length - 1; i >= 0; i--)
             {
                 if (destCol + i < _length && srcCol + i < src._length)
                 {
-                    _cells[destCol + i] = src._cells[srcCol + i];
+                    cells[destCol + i] = srcCells[srcCol + i];
                 }
             }
         }
@@ -403,7 +651,7 @@ public partial class BufferLine : IEnumerable<BufferCell>
             {
                 if (destCol + i < _length && srcCol + i < src._length)
                 {
-                    _cells[destCol + i] = src._cells[srcCol + i];
+                    cells[destCol + i] = srcCells[srcCol + i];
                 }
             }
         }
@@ -443,10 +691,11 @@ public partial class BufferLine : IEnumerable<BufferCell>
             endCol = _length;
 
         var sb = new StringBuilder();
+        var packed = ReadStorage(out var cells);
+        var reader = packed is null ? default : new PackedCells.Reader(packed);
         for (int i = startCol; i < endCol && i < _length; i++)
         {
-            var cell = _cells[i];
-            sb.Append(cell.Content);
+            sb.Append(cells is not null ? cells[i].Content : reader.ContentAt(i));
         }
 
         if (trimRight)
@@ -464,7 +713,8 @@ public partial class BufferLine : IEnumerable<BufferCell>
     {
         if (index < 0 || index >= _length)
             return 1;
-        return _cells[index].Width;
+        var cells = _cells;
+        return cells is not null ? cells[index].Width : PackedWidthAt(index);
     }
 
     /// <summary>
@@ -474,8 +724,11 @@ public partial class BufferLine : IEnumerable<BufferCell>
     {
         if (index < 0 || index >= _length)
             return false;
-        var cell = _cells[index];
-        return !cell.IsSpace() && !cell.IsEmpty();
+
+        // IsSpace and IsEmpty read only the code point, which a packed line gives without
+        // assembling the rest of the cell.
+        var codePoint = GetCodePoint(index);
+        return codePoint != BufferCell.Space.CodePoint && codePoint != BufferCell.Empty.CodePoint;
     }
 
     /// <summary>
@@ -483,17 +736,18 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     public void ReplaceCells(int startCol, int endCol, BufferCell fillCell)
     {
+        var cells = Cells;
         if (startCol > 0 && GetWidth(startCol - 1) == 2)
         {
-            _cells[startCol - 1] = fillCell;
+            cells[startCol - 1] = fillCell;
         }
         if (endCol < _length && GetWidth(endCol - 1) == 2)
         {
-            _cells[endCol] = fillCell;
+            cells[endCol] = fillCell;
         }
         while (startCol < endCol && startCol < _length)
         {
-            _cells[startCol++] = fillCell;
+            cells[startCol++] = fillCell;
         }
         MarkChanged();
     }
@@ -921,14 +1175,15 @@ public partial class BufferLine : IEnumerable<BufferCell>
 
             // What is left of the block becomes spaces. Its own attributes are kept, so a run erased
             // out of a coloured background does not punch a hole in it.
+            var cells = Cells;
             for (int c = Math.Max(0, eraseStart); c < eraseEnd && c < _length; c++)
             {
                 if (!blankAll && c >= column && c < end)
                     continue;
 
                 var blank = BufferCell.Space;
-                blank.Attributes = _cells[c].Attributes;
-                _cells[c] = blank;
+                blank.Attributes = cells[c].Attributes;
+                cells[c] = blank;
             }
 
             MarkChanged();
@@ -966,7 +1221,7 @@ public partial class BufferLine : IEnumerable<BufferCell>
 
         for (int c = Math.Min(column, _length) - 1; c >= run.Column; c--)
         {
-            var width = _cells[c].Width;
+            var width = GetWidth(c);
             // A block ending short of the column means the cells between hold no first cell of
             // their own: they are the block whose first cell the repair took, and it starts where
             // this one ends.
@@ -998,7 +1253,7 @@ public partial class BufferLine : IEnumerable<BufferCell>
 
         var c = end;
         while (c < run.EndColumn && c < _length
-               && (_cells[c].Width == 0 || _cells[c].Width % sizing.Scale != 0))
+               && (GetWidth(c) == 0 || GetWidth(c) % sizing.Scale != 0))
             c++;
 
         return c < _length ? c : run.EndColumn;
@@ -1260,10 +1515,14 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     public int GetTrimmedLength()
     {
+        var packed = ReadStorage(out var cells);
+        if (packed is not null)
+            return new PackedCells.Reader(packed).TrimmedLength(_length);
+
         for (int i = _length - 1; i >= 0; i--)
         {
-            if (!_cells[i].IsSpace() && !_cells[i].IsEmpty())
-                return i + Math.Max(_cells[i].Width, 1);
+            if (!cells![i].IsSpace() && !cells[i].IsEmpty())
+                return i + Math.Max(cells[i].Width, 1);
         }
         return 0;
     }
@@ -1274,10 +1533,28 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     internal bool HasSnapshotContent()
     {
+        var packed = ReadStorage(out var cells);
+        if (packed is null)
+            return HasSnapshotContent(cells!);
+
+        var decoded = ArrayPool<BufferCell>.Shared.Rent(_length);
+        try
+        {
+            new PackedCells.Reader(packed).CopyTo(decoded.AsSpan(0, _length));
+            return HasSnapshotContent(decoded);
+        }
+        finally
+        {
+            ArrayPool<BufferCell>.Shared.Return(decoded);
+        }
+    }
+
+    private bool HasSnapshotContent(BufferCell[] cells)
+    {
         var defaultAttributes = AttributeData.Default;
         for (var i = _length - 1; i >= 0; i--)
         {
-            ref var cell = ref _cells[i];
+            ref var cell = ref cells[i];
             if ((!cell.IsSpace() && !cell.IsEmpty())
                 || cell.Attributes != defaultAttributes || cell.Width > 1)
                 return true;
@@ -1311,7 +1588,20 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     public void ResetInPlace(BufferCell fillCell, bool isWrapped = false)
     {
-        Array.Fill(_cells, fillCell);
+        var cells = _cells;
+        if (cells is not null)
+        {
+            Array.Fill(cells, fillCell);
+        }
+        else
+        {
+            // A packed line has no array to reuse, and its old content is not wanted, so this
+            // allocates a fresh one rather than restoring the packed cells only to overwrite them.
+            cells = new BufferCell[_length];
+            Array.Fill(cells, fillCell);
+            Volatile.Write(ref _cells, cells);
+            Volatile.Write(ref _packed, null);
+        }
         _isWrapped = isWrapped;
         _lineAttribute = LineAttribute.Normal;
 
@@ -1338,7 +1628,9 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     public BufferLine Clone()
     {
-        var newLine = new BufferLine(_length);
+        // A packed line's clone shares its packed form, which is never written in place.
+        var packed = ReadStorage(out var cells);
+        var newLine = packed is not null ? new BufferLine(_length, packed) : new BufferLine(_length);
         newLine._isWrapped = _isWrapped;
         newLine._lineAttribute = _lineAttribute;
 
@@ -1356,9 +1648,12 @@ public partial class BufferLine : IEnumerable<BufferCell>
             newLine._sixelShared = true;
             _sixelShared = true;
         }
-        for (int i = 0; i < _length; i++)
+        if (cells is not null)
         {
-            newLine._cells[i] = _cells[i];
+            for (int i = 0; i < _length; i++)
+            {
+                newLine._cells![i] = cells[i];
+            }
         }
         newLine.HasWideCells = HasWideCells;
         newLine.Cache = this.Cache;
@@ -1370,15 +1665,39 @@ public partial class BufferLine : IEnumerable<BufferCell>
     /// </summary>
     public void CopyFrom(BufferLine line)
     {
-        if (_length != line._length)
-        {
-            _cells = new BufferCell[line._length];
-            _length = line._length;
-        }
+        // The new storage is complete before it is published, and PublishStorage puts a longer
+        // length in place only after the storage: a renderer reading without the lock checks a
+        // column against the length first, so a length ahead of its array would throw there.
+        var packed = line.ReadStorage(out var source);
+        var length = line._length;
+        var cells = _cells;
 
-        for (int i = 0; i < _length; i++)
+        if (packed is not null && (cells is null || cells.Length != length))
         {
-            _cells[i] = line._cells[i];
+            // No array of the right size to decode into: share the packed form instead.
+            PublishStorage(length, null, packed);
+        }
+        else
+        {
+            // Filled before it is published when it is new, so a reader sees the old row or the
+            // copy, never a blank one in between. Copying into the line's own array is the one
+            // case a reader can see half done, as it always could.
+            if (cells is null || cells.Length != length)
+                cells = new BufferCell[length];
+
+            if (packed is not null)
+            {
+                new PackedCells.Reader(packed).CopyTo(cells);
+            }
+            else
+            {
+                for (int i = 0; i < length; i++)
+                {
+                    cells[i] = source![i];
+                }
+            }
+
+            PublishStorage(length, cells, null);
         }
         _isWrapped = line._isWrapped;
         _lineAttribute = line._lineAttribute;
@@ -1411,11 +1730,12 @@ public partial class BufferLine : IEnumerable<BufferCell>
 
     public IEnumerator<BufferCell> GetEnumerator()
     {
-        return _cells.AsEnumerable().GetEnumerator();
+        // By column rather than over the array, which a packed line does not have.
+        for (int i = 0; i < _length; i++)
+        {
+            yield return this[i];
+        }
     }
 
-    IEnumerator IEnumerable.GetEnumerator()
-    {
-        return _cells.GetEnumerator();
-    }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
