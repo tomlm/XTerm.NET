@@ -206,6 +206,9 @@ public partial class InputHandler
             case (int)TerminalMode.InBandResize:
                 set = _terminal.InBandResize;
                 return true;
+            case (int)TerminalMode.VisibilityReports:
+                set = _terminal.VisibilityReports;
+                return true;
             case (int)TerminalMode.Win32InputMode:
                 set = _terminal.Win32InputMode;
                 return true;
@@ -429,6 +432,10 @@ public partial class InputHandler
 
                 case TerminalMode.InBandResize:
                     _terminal.InBandResize = false;
+                    break;
+
+                case TerminalMode.VisibilityReports:
+                    _terminal.VisibilityReports = false;
                     break;
 
                 case TerminalMode.BracketedPasteMode:
